@@ -140,3 +140,22 @@ pub fn preview(defaults: &Value, block: &str, pal: &Pal, tone: &ToneRef, overrid
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `AETINT_XML_LIB=…\AfterFXLib.dll AETINT_XML_OUT=salida.dll cargo test xml_dump -- --ignored`
+    /// Recolorea los temas XML de una AfterFXLib (2024 y anteriores) con la paleta de la configuración.
+    #[test]
+    #[ignore]
+    fn xml_dump() {
+        let lib = std::fs::read(std::env::var("AETINT_XML_LIB").unwrap()).unwrap();
+        let cfg = crate::install::load_config();
+        let pal = cfg.palette.resolve().unwrap();
+        let a = AeLib::open(&lib).unwrap();
+        let blocks = [("darkest", ToneRef::ae_darkest(), &pal), ("light", ToneRef::ae_light(), &pal)];
+        let out = a.apply(&lib, &blocks, &cfg.overrides).unwrap();
+        std::fs::write(std::env::var("AETINT_XML_OUT").unwrap(), out).unwrap();
+    }
+}

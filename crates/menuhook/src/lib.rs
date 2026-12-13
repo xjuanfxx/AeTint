@@ -349,13 +349,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match od_item(mis.itemID, mis.itemData) {
                 Some(it) if mis.CtlType == ODT_MENU => {
                     od_measure(hwnd, mis, it);
+                    if DIAG {
+                        log(&format!("medir {:#x}: opción {} datos {:#x} → nuestra, {}x{}", hwnd as isize, mis.itemID, mis.itemData, mis.itemWidth, mis.itemHeight));
+                    }
                     1
                 }
-                _ => call_old(msg, wp, lp),
+                _ => {
+                    if DIAG && mis.CtlType == ODT_MENU {
+                        log(&format!("medir {:#x}: opción {} datos {:#x} → no es nuestra, la mide AE", hwnd as isize, mis.itemID, mis.itemData));
+                    }
+                    call_old(msg, wp, lp)
+                }
             }
         }
         WM_DRAWITEM => {
             let d = &*(lp as *const DRAWITEMSTRUCT);
+            if DIAG && d.CtlType == ODT_MENU {
+                let r = d.rcItem;
+                log(&format!("dibujar {:#x}: opción {} datos {:#x} estado {:#x} acción {:#x} rect {},{} {}x{} → {}", hwnd as isize, d.itemID, d.itemData, d.itemState, d.itemAction,
+                    r.left, r.top, r.right - r.left, r.bottom - r.top, if od_item(d.itemID, d.itemData).is_some() { "nuestra" } else { "la dibuja AE" }));
+            }
             match od_item(d.itemID, d.itemData) {
                 Some(it) if d.CtlType == ODT_MENU => {
                     od_draw(hwnd, d, it, &c);
@@ -550,6 +563,8 @@ unsafe fn own_menu(m: HMENU, c: &Colors, hwnd: HWND) {
         // ya es owner-draw (nuestro o de AE), lleva icono de AE o es un bitmap: no se toca,
         // salvo la línea clásica entre columnas (MFT_MENUBARBREAK → MFT_MENUBREAK)
         if mii.fType & (MFT_OWNERDRAW | MFT_BITMAP) != 0 || !mii.hbmpItem.is_null() {
+            log(&format!("menú {:#x} opción {i}: se deja (owner-draw de AE {}, bitmap {}, icono {}, datos {:#x})", m as isize,
+                mii.fType & MFT_OWNERDRAW != 0, mii.fType & MFT_BITMAP != 0, !mii.hbmpItem.is_null(), mii.dwItemData));
             if mii.fType & MFT_MENUBARBREAK != 0 {
                 let mut set: MENUITEMINFOW = std::mem::zeroed();
                 set.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
@@ -587,9 +602,7 @@ unsafe fn own_menu(m: HMENU, c: &Colors, hwnd: HWND) {
     if cols {
         OD_MENUS.lock().unwrap().get_or_insert_with(HashSet::new).insert(m as isize);
     }
-    if n_done > 0 {
-        log(&format!("menú {:#x} (columnas: {cols}): {n_done} opciones pasan a owner-draw", m as isize));
-    }
+    log(&format!("menú {:#x} (columnas: {cols}, dueña {:#x}): {n_done} de {} opciones pasan a owner-draw", m as isize, hwnd as isize, GetMenuItemCount(m)));
 }
 
 /// Cambia el fondo de una opción de menú que ha dibujado AE por el nuestro, conservando lo que hay encima
@@ -723,6 +736,31 @@ unsafe fn od_draw(hwnd: HWND, d: &DRAWITEMSTRUCT, it: &OdItem, c: &Colors) {
     }
     // que Windows no pinte encima su flecha clásica de submenú
     ExcludeClipRect(hdc, r.left, r.top, r.right, r.bottom);
+}
+
+/// ¿`hdc` dibuja sobre una imagen de 32 bits (DIB)? Para los registros: tipo de DC y alfa en (x, y) lógicos.
+unsafe fn dc_info(hdc: HDC, x: i32, y: i32) -> (bool, String) {
+    let bmp = GetCurrentObject(hdc, OBJ_BITMAP as u32);
+    let mut ds: DIBSECTION = std::mem::zeroed();
+    if bmp.is_null() || GetObjectW(bmp, std::mem::size_of::<DIBSECTION>() as i32, &mut ds as *mut _ as *mut c_void) != std::mem::size_of::<DIBSECTION>() as i32 {
+        return (false, format!("DC sin DIB (ventana {:#x})", WindowFromDC(hdc) as isize));
+    }
+    let bm = ds.dsBm;
+    if bm.bmBitsPixel != 32 || bm.bmBits.is_null() {
+        return (false, format!("DIB de {} bits", bm.bmBitsPixel));
+    }
+    GdiFlush();
+    let mut p = [POINT { x, y }];
+    LPtoDP(hdc, p.as_mut_ptr(), 1);
+    let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
+    let px = if p[0].x >= 0 && p[0].y >= 0 && p[0].x < w && p[0].y < h {
+        let row = if ds.dsBmih.biHeight < 0 { p[0].y } else { h - 1 - p[0].y } as isize;
+        let q = (bm.bmBits as *const u8).offset(row * bm.bmWidthBytes as isize + p[0].x as isize * 4);
+        format!("bgra {},{},{},{}", *q, *q.add(1), *q.add(2), *q.add(3))
+    } else {
+        "fuera".into()
+    };
+    (true, format!("DIB 32 bits {w}x{h} (ventana {:#x}), píxel {px}", WindowFromDC(hdc) as isize))
 }
 
 // Ventana del menú (#32768) de un menú con columnas: el kernel la dibuja sin tema (borde clásico, huecos
@@ -1118,6 +1156,12 @@ unsafe extern "system" fn cwp_ret(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             hook_popup_window(m.hwnd);
         }
         if m.message == WM_INITMENUPOPUP {
+            if DIAG {
+                let mut cls = [0u16; 64];
+                let n = GetClassNameW(m.hwnd, cls.as_mut_ptr(), cls.len() as i32);
+                log(&format!("WM_INITMENUPOPUP: menú {:#x} en ventana {:#x} ({}) hilo {} colores {}", m.wParam, m.hwnd as isize,
+                    String::from_utf16_lossy(&cls[..n.max(0) as usize]), GetCurrentThreadId(), colors().is_some()));
+            }
             if let Some(c) = colors() {
                 // la ventana dueña recibe WM_MEASUREITEM / WM_DRAWITEM: hay que subclasificarla
                 subclass(m.hwnd);
@@ -1361,6 +1405,21 @@ unsafe extern "system" fn h_bg(th: isize, hdc: HDC, part: i32, state: i32, rc: *
         }
         return orig(th, hdc, part, state, rc, clip);
     }
+    // Windows 10 vuelve a pedir el fondo del menú entero antes de cada opción, con un recorte a la zona de esa
+    // opción. Sin respetarlo, el relleno borraba el texto de todas las opciones ya dibujadas (solo quedaba la
+    // resaltada, la última en dibujarse).
+    if !clip.is_null() {
+        let cl = *clip;
+        if DIAG {
+            let r = *rc;
+            log(&format!("  recorte en part {part}: rect {},{} {}x{} → recorte {},{} {}x{}", r.left, r.top, r.right - r.left, r.bottom - r.top, cl.left, cl.top, cl.right - cl.left, cl.bottom - cl.top));
+        }
+        let saved = SaveDC(hdc);
+        IntersectClipRect(hdc, cl.left, cl.top, cl.right, cl.bottom);
+        let res = h_bg(th, hdc, part, state, rc, std::ptr::null());
+        RestoreDC(hdc, saved);
+        return res;
+    }
     let r = *rc;
     log(&format!("bg part {part} state {state}"));
     match part {
@@ -1383,6 +1442,9 @@ unsafe extern "system" fn h_bg(th: isize, hdc: HDC, part: i32, state: i32, rc: *
                 fill(hdc, &r, c.popup_hover);
             } else {
                 fill(hdc, &r, c.popup);
+            }
+            if DIAG {
+                log(&format!("  fondo de opción state {state} rect {},{} {}x{}: {}", r.left, r.top, r.right - r.left, r.bottom - r.top, dc_info(hdc, r.left + 2, r.top + 2).1));
             }
         }
         // fondo de la casilla de las opciones marcables (✓ Audio…): en Windows 11 ocupa la fila
@@ -1428,9 +1490,17 @@ unsafe extern "system" fn h_text(th: isize, hdc: HDC, part: i32, state: i32, s: 
             o.flags = DTT_TEXTCOLOR;
             o.cr_text = text_color(&c, part, state);
             let mut r = *rc;
+            if DIAG {
+                log(&format!("texto de menú (DrawThemeText) part {part} state {state} color {:#08x}: {}", o.cr_text, dc_info(hdc, r.left + 1, r.top + 1).1));
+            }
             call_text_ex(th, hdc, part, state, s, n, f1, &mut r, &o)
         }
-        _ => orig(th, hdc, part, state, s, n, f1, f2, rc),
+        _ => {
+            if DIAG && is_item_part(part) {
+                log(&format!("texto de menú sin reconocer (DrawThemeText): tema {th:#x} part {part} state {state}"));
+            }
+            orig(th, hdc, part, state, s, n, f1, f2, rc)
+        }
     }
 }
 
@@ -1446,9 +1516,17 @@ unsafe extern "system" fn h_text_ex(th: isize, hdc: HDC, part: i32, state: i32, 
             };
             o.flags |= DTT_TEXTCOLOR;
             o.cr_text = text_color(&c, part, state);
+            if DIAG && !rc.is_null() {
+                log(&format!("texto de menú (DrawThemeTextEx) part {part} state {state} opciones {:#x} color {:#08x}: {}", o.flags, o.cr_text, dc_info(hdc, (*rc).left + 1, (*rc).top + 1).1));
+            }
             call_text_ex(th, hdc, part, state, s, n, flags, rc, &o)
         }
-        _ => call_text_ex(th, hdc, part, state, s, n, flags, rc, opts),
+        _ => {
+            if DIAG && is_item_part(part) {
+                log(&format!("texto de menú sin reconocer (DrawThemeTextEx): tema {th:#x} part {part} state {state}"));
+            }
+            call_text_ex(th, hdc, part, state, s, n, flags, rc, opts)
+        }
     }
 }
 
@@ -1472,7 +1550,11 @@ unsafe extern "system" fn h_color(th: isize, part: i32, state: i32, prop: i32, o
 unsafe extern "system" fn h_bg_ex(th: isize, hdc: HDC, part: i32, state: i32, rc: *const RECT, opts: *const c_void) -> i32 {
     let orig: FnBgEx = std::mem::transmute(HOOKS.get().unwrap().bg_ex.as_ref().unwrap().trampoline());
     if colors().is_some() && !rc.is_null() && is_menu_part(part) && menu_call(th, hdc, part) {
-        return h_bg(th, hdc, part, state, rc, std::ptr::null());
+        // DTBGOPTS: el recorte va dentro de las opciones (DTBG_CLIPRECT)
+        #[repr(C)]
+        struct BgOpts { size: u32, flags: u32, clip: RECT }
+        let clip = if !opts.is_null() && (*(opts as *const BgOpts)).flags & 1 != 0 { &(*(opts as *const BgOpts)).clip as *const RECT } else { std::ptr::null() };
+        return h_bg(th, hdc, part, state, rc, clip);
     }
     orig(th, hdc, part, state, rc, opts)
 }
@@ -1743,13 +1825,48 @@ fn load_config() -> Option<(Colors, Option<Colors>)> {
 
 fn log(msg: &str) {
     static ON: OnceLock<bool> = OnceLock::new();
-    // se activa con la variable AETINT_MENU_LOG o con el archivo %LOCALAPPDATA%\AeTint\debug.flag
-    if !*ON.get_or_init(|| std::env::var_os("AETINT_MENU_LOG").is_some() || config_path().with_file_name("debug.flag").is_file()) {
+    // se activa con la variable AETINT_MENU_LOG o con el archivo %LOCALAPPDATA%\AeTint\debug.flag; la versión de
+    // diagnóstico (compilada con AETINT_DIAG) registra siempre, junto a la propia DLL (menu-log.txt)
+    if !*ON.get_or_init(|| DIAG || std::env::var_os("AETINT_MENU_LOG").is_some() || config_path().with_file_name("debug.flag").is_file()) {
         return;
     }
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(config_path().with_file_name("menu.log")) {
-        let _ = writeln!(f, "{msg}");
+    let path = if DIAG { dll_dir().map(|d| d.join("menu-log.txt")).unwrap_or_else(|| config_path().with_file_name("menu.log")) } else { config_path().with_file_name("menu.log") };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() % 100_000_000).unwrap_or(0);
+        let _ = writeln!(f, "{t:>8} [{}] {msg}", unsafe { GetCurrentThreadId() });
+    }
+}
+
+/// Versión de diagnóstico: registra siempre y deja el registro junto a la DLL.
+const DIAG: bool = option_env!("AETINT_DIAG").is_some();
+
+/// Carpeta de esta DLL.
+fn dll_dir() -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT};
+    unsafe {
+        let mut h = std::ptr::null_mut();
+        if GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, dll_dir as *const () as *const u16, &mut h) == 0 {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let n = GetModuleFileNameW(h, buf.as_mut_ptr(), buf.len() as u32) as usize;
+        std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n])).parent().map(|p| p.to_path_buf())
+    }
+}
+
+/// Versión real de Windows (RtlGetVersion no miente como GetVersionEx).
+fn windows_version() -> String {
+    #[repr(C)]
+    struct Osv { size: u32, major: u32, minor: u32, build: u32, platform: u32, csd: [u16; 128] }
+    unsafe {
+        let ntdll = GetModuleHandleW(wide("ntdll.dll").as_ptr());
+        let Some(f) = GetProcAddress(ntdll, c"RtlGetVersion".as_ptr() as *const u8) else { return "?".into() };
+        let f: unsafe extern "system" fn(*mut Osv) -> i32 = std::mem::transmute(f);
+        let mut v: Osv = std::mem::zeroed();
+        v.size = std::mem::size_of::<Osv>() as u32;
+        f(&mut v);
+        format!("{}.{} build {}{}", v.major, v.minor, v.build, if v.build >= 22000 { " (Windows 11)" } else { " (Windows 10)" })
     }
 }
 
@@ -1784,7 +1901,7 @@ fn worker() {
     if WORKER_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    log(&format!("worker: inicia (pid {})", unsafe { GetCurrentProcessId() }));
+    log(&format!("worker: inicia (pid {}), Windows {}, diagnóstico {DIAG}", unsafe { GetCurrentProcessId() }, windows_version()));
     unsafe {
         install_hooks();
         log("worker: enganches de tema instalados");

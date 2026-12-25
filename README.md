@@ -52,6 +52,11 @@
 - **English and Spanish** UI, custom title bar with rounded corners.
 
 <p align="center">
+  <img src="docs/app-splash.png" alt="The Splash tab with a live preview" width="49%">
+  <img src="docs/splash-designs.webp" alt="The 12 splash designs" width="49%">
+</p>
+
+<p align="center">
   <img src="docs/app-picker.png" alt="HSL colour picker" width="49%">
   <img src="docs/app-themes.png" alt="My themes library" width="49%">
 </p>

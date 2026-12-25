@@ -308,6 +308,46 @@ $$(".faq details").forEach((d) => {
   });
 });
 
+// ── diseños del splash: fundido entre uno y otro; rotan solos mientras se ven, hasta que alguien elige
+{
+  const stage = $("#splashStage");
+  const looks = $$("#looks .look");
+  let timer = null;
+  let picked = reduce;
+  const show = async (b) => {
+    looks.forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
+    const src = "splash/" + b.dataset.look + ".webp";
+    let img = $$("img", stage).find((i) => i.getAttribute("src") === src);
+    if (!img) {
+      img = new Image();
+      img.draggable = false;
+      img.src = src;
+      try { await img.decode(); } catch { return; }
+      stage.append(img);
+      void img.offsetWidth; // el estado inicial, antes del fundido
+    }
+    // mientras cargaba se eligió otro
+    if (b.getAttribute("aria-selected") !== "true") return;
+    img.alt = "After Effects splash screen with the " + b.textContent.trim() + " design";
+    $$("img", stage).forEach((i) => {
+      i.classList.toggle("on", i === img);
+      i.setAttribute("aria-hidden", i === img ? "false" : "true");
+    });
+  };
+  const at = () => looks.findIndex((b) => b.getAttribute("aria-selected") === "true");
+  looks.forEach((b, i) => {
+    b.addEventListener("click", () => { picked = true; clearInterval(timer); show(b); });
+    b.addEventListener("keydown", (e) => {
+      const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (d) { const n = looks[(i + d + looks.length) % looks.length]; n.focus(); n.click(); }
+    });
+  });
+  new IntersectionObserver((es) => es.forEach((e) => {
+    clearInterval(timer);
+    if (e.isIntersecting && !picked) timer = setInterval(() => show(looks[(at() + 1) % looks.length]), 3200);
+  }), { threshold: 0.35 }).observe(stage);
+}
+
 // ── fuera de pantalla no se anima: la luz que recorre los marcos y la cinta de versiones
 {
   const po = new IntersectionObserver((es) => es.forEach((e) => e.target.classList.toggle("off", !e.isIntersecting)), { rootMargin: "100px" });

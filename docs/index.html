@@ -25,7 +25,7 @@
   <meta name="twitter:image" content="https://xjuanfxx.github.io/AeTint/og-card.png?v=3">
   <link rel="preload" href="fonts/Inter-Regular.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="preload" href="fonts/ArchivoExpanded-ExtraBold.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
   <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -63,6 +63,7 @@
     <nav class="nav" aria-label="Sections">
       <a href="#features">Features</a>
       <a href="#palettes">Palettes</a>
+      <a href="#splash">Splash</a>
       <a href="#how">How it works</a>
       <a href="#compat">Compatibility</a>
       <a href="#faq">FAQ</a>
@@ -265,8 +266,48 @@
     </div>
   </section>
 
+  <!-- ═════ splash -->
+  <section id="splash" class="sec">
+    <div class="wrap">
+      <header class="sec-head" data-rv>
+        <p class="kicker">Splash screen</p>
+        <h2>It starts before After Effects does.</h2>
+        <p>Put your own image on the start-up screen, in one of 12 designs. The logo and the panel follow your palette, and AeTint shows the result before you apply it.</p>
+      </header>
+
+      <div class="splash" data-rv>
+        <div class="splash-stage" id="splashStage">
+          <img class="on" src="splash/glass.webp" width="1200" height="800" alt="After Effects splash screen with the Liquid glass design" loading="lazy">
+        </div>
+        <div class="looks" id="looks" role="tablist" aria-label="Splash designs">
+          <button class="look" role="tab" aria-selected="false" data-look="fade"><img src="splash/fade-s.webp" width="232" height="155" alt="" loading="lazy"><span>Fade</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="frame"><img src="splash/frame-s.webp" width="232" height="155" alt="" loading="lazy"><span>Frame</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="full"><img src="splash/full-s.webp" width="232" height="155" alt="" loading="lazy"><span>Full</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="slant"><img src="splash/slant-s.webp" width="232" height="155" alt="" loading="lazy"><span>Slant</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="curve"><img src="splash/curve-s.webp" width="232" height="155" alt="" loading="lazy"><span>Curve</span></button>
+          <button class="look" role="tab" aria-selected="true" data-look="glass"><img src="splash/glass-s.webp" width="232" height="155" alt="" loading="lazy"><span>Liquid glass</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="echo"><img src="splash/echo-s.webp" width="232" height="155" alt="" loading="lazy"><span>Echo</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="slats"><img src="splash/slats-s.webp" width="232" height="155" alt="" loading="lazy"><span>Slats</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="pixels"><img src="splash/pixels-s.webp" width="232" height="155" alt="" loading="lazy"><span>Pixels</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="halftone"><img src="splash/halftone-s.webp" width="232" height="155" alt="" loading="lazy"><span>Halftone</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="photos"><img src="splash/photos-s.webp" width="232" height="155" alt="" loading="lazy"><span>Photos</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="neon"><img src="splash/neon-s.webp" width="232" height="155" alt="" loading="lazy"><span>Neon</span></button>
+        </div>
+      </div>
+
+      <div class="splash-app" data-rv>
+        <figure class="frame"><img src="app-splash.png" width="1180" height="800" alt="AeTint's Splash tab: a live preview of the splash, a strip with the 12 designs, and backgrounds drawn from the palette" loading="lazy"></figure>
+        <div>
+          <h3>See it before you apply it</h3>
+          <p>The Splash tab draws the real result with your image and your palette. Click the image to choose what shows, or let AeTint find the subject.</p>
+          <p><strong>Duotone</strong> repaints any image in your colours. No image at hand? <strong>Aurora</strong>, <strong>Waves</strong> and <strong>Contour</strong> are drawn from your palette.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- ═════ cómo funciona (la captura queda fija mientras cambian los pasos) -->
-  <section id="how" class="sec">
+  <section id="how" class="sec sec-alt">
     <div class="wrap">
       <header class="sec-head" data-rv>
         <p class="kicker">How it works</p>
@@ -305,7 +346,7 @@
   </section>
 
   <!-- ═════ compatibilidad -->
-  <section id="compat" class="sec sec-alt">
+  <section id="compat" class="sec">
     <div class="wrap">
       <header class="sec-head" data-rv>
         <p class="kicker">Compatibility</p>
@@ -351,7 +392,7 @@
   </section>
 
   <!-- ═════ preguntas -->
-  <section id="faq" class="sec">
+  <section id="faq" class="sec sec-alt">
     <div class="wrap faq-wrap">
       <header class="sec-head" data-rv>
         <p class="kicker">FAQ</p>
@@ -434,6 +475,6 @@
 </footer>
 
 <script defer src="https://unpkg.com/lenis@1.1.13/dist/lenis.min.js"></script>
-<script defer src="main.js?v=11"></script>
+<script defer src="main.js?v=12"></script>
 </body>
 </html>

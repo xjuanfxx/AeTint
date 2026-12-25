@@ -1105,6 +1105,8 @@ mod tests {
             raised: "#181825".into(), text: "#CDD6F4".into(), accent: "#7A80C2".into(),
         }.resolve().unwrap();
         let img = source(Some(&std::env::var("AETINT_SPLASH_IMG").unwrap()), &pal).unwrap().unwrap();
+        // AETINT_SPLASH_FOCUS="0.7,0.5": el punto que se quiere ver, como al hacer clic en la imagen
+        let focus = std::env::var("AETINT_SPLASH_FOCUS").ok().and_then(|f| f.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))));
         for name in NAMES {
             let Some(r) = res.iter().find(|r| r.is("PNG", name)) else { continue };
             let slot = &lib[r.off..r.off + r.size];
@@ -1118,7 +1120,7 @@ mod tests {
                 preview(&orig, Some(&img.thumbnail(1400, 1400)), &pal, style, None, 688);
                 let seen = t.elapsed();
                 let t = std::time::Instant::now();
-                let (pic, soft) = compose(&orig, &img, &pal, style, None);
+                let (pic, soft) = compose(&orig, &img, &pal, style, focus);
                 let (bytes, q) = encode_fit(&pic, &soft, r.size).unwrap();
                 assert_eq!(bytes.len(), r.size);
                 let back = image::load_from_memory(&bytes).unwrap().to_rgba8();

@@ -115,7 +115,7 @@ One image, twelve ways to show it. The panel and the logo follow your palette in
 |---|:---:|:---:|:---:|
 | After Effects 2027 | ✅ tested | ✅ tested | ✅ |
 | After Effects 2026 | ✅ tested (26.5) | ✅ tested | ✅ tested |
-| After Effects 2025 | 🟡 files checked (25.6) | 🟡 very likely | ✅ |
+| After Effects 2025 | ✅ tested (25.6) | ✅ tested | ✅ tested |
 | After Effects 2024 | ✅ tested (24.6) | ✅ tested | ✅ tested |
 | After Effects 2023 | 🟡 files checked (23.6) | ➖ | ✅ |
 | After Effects 2022 | 🟡 files checked (22.6) | ➖ | ✅ |
@@ -271,7 +271,7 @@ Press **Restore** in AeTint, or uninstall it from **Settings → Apps** with *Re
 
 - [ ] **Premiere Pro and Media Encoder** — they share `dvaui.dll` and Win32 menus with After Effects.
 - [ ] **Theme import from editors** — turn a VS Code or terminal colour scheme into an AeTint theme.
-- [ ] **Verify every version in a running copy** — 2020–2023 and 2025 are checked against their files; 2019 and earlier aren't supported yet.
+- [ ] **Verify every version in a running copy** — 2020–2023 are checked against their files; 2019 and earlier aren't supported yet.
 
 <details>
 <summary><b>Done</b></summary>

@@ -316,7 +316,7 @@ $$(".faq details").forEach((d) => {
   let picked = reduce;
   const show = async (b) => {
     looks.forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
-    const src = "splash/" + b.dataset.look + ".webp";
+    const src = "splash/" + b.dataset.look + ".webp?v=2";
     let img = $$("img", stage).find((i) => i.getAttribute("src") === src);
     if (!img) {
       img = new Image();

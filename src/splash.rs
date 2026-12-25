@@ -1105,6 +1105,7 @@ mod tests {
             raised: "#181825".into(), text: "#CDD6F4".into(), accent: "#7A80C2".into(),
         }.resolve().unwrap();
         let img = source(Some(&std::env::var("AETINT_SPLASH_IMG").unwrap()), &pal).unwrap().unwrap();
+        let img = if std::env::var_os("AETINT_SPLASH_DUO").is_some() { duotone(&img, &pal) } else { img };
         // AETINT_SPLASH_FOCUS="0.7,0.5": el punto que se quiere ver, como al hacer clic en la imagen
         let focus = std::env::var("AETINT_SPLASH_FOCUS").ok().and_then(|f| f.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))));
         for name in NAMES {

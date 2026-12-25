@@ -1,5 +1,5 @@
 # python tools/make_og.py  ->  docs/og-card.png
-# Tarjeta para compartir (og:image) de 1200x630 en colores de Catppuccin Mocha. Se dibuja al doble y se reduce.
+# Tarjeta para compartir (og:image) de 1200x630 en Catppuccin Mocha con el acento de AeTint (#7A80C2). Se dibuja al doble y se reduce.
 import numpy as np
 import os
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -11,7 +11,7 @@ F = os.path.join(DOCS, 'fonts')
 OUT = os.path.join(DOCS, 'og-card.png')
 
 crust = (17, 17, 27); text = (205, 214, 244); sub = (166, 173, 200); overlay = (127, 132, 156)
-mauve = (203, 166, 247); lavender = (180, 190, 254); pink = (245, 194, 231); green = (166, 227, 161)
+accent = (122, 128, 194); light = (160, 167, 228); green = (166, 227, 161)
 
 yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
 img = np.zeros((H, W, 3), np.float32) + np.array(crust, np.float32)
@@ -23,8 +23,8 @@ def glow(cx, cy, rx, ry, col, a):
     return k[..., None] * (np.array(col, np.float32) - img)
 
 
-img += glow(-40 * S, -20 * S, 560 * S, 460 * S, mauve, 0.42)
-img += glow(1220 * S, 700 * S, 620 * S, 480 * S, lavender, 0.30)
+img += glow(-40 * S, -20 * S, 560 * S, 460 * S, accent, 0.42)
+img += glow(1220 * S, 700 * S, 620 * S, 480 * S, light, 0.30)
 
 # cuadrícula tenue que se desvanece desde arriba a la izquierda
 grid = ((xx % (48 * S) < S) | (yy % (48 * S) < S)).astype(np.float32)
@@ -67,14 +67,14 @@ out_w, out_h = int(w0 * 0.86) + 2, h0
 persp = frame.transform((out_w, out_h), Image.PERSPECTIVE, coeffs([(0, 0), (w0, 0), (w0, h0), (0, h0)], dst), Image.BICUBIC)
 
 ox, oy = 655 * S, 96 * S
-# sombra y luz violeta detrás del marco
+# sombra y luz del acento detrás del marco
 shadow = Image.new('RGBA', base.size, (0, 0, 0, 0))
 sd = ImageDraw.Draw(shadow)
 sd.rounded_rectangle([ox + 30 * S, oy + 60 * S, ox + out_w, oy + out_h + 40 * S], 30 * S, fill=(0, 0, 0, 200))
 shadow = shadow.filter(ImageFilter.GaussianBlur(40 * S))
 base = Image.alpha_composite(base, shadow)
 halo = Image.new('RGBA', base.size, (0, 0, 0, 0))
-ImageDraw.Draw(halo).ellipse([ox - 120 * S, oy + 40 * S, ox + 260 * S, oy + out_h], fill=mauve + (90,))
+ImageDraw.Draw(halo).ellipse([ox - 120 * S, oy + 40 * S, ox + 260 * S, oy + out_h], fill=accent + (90,))
 halo = halo.filter(ImageFilter.GaussianBlur(70 * S))
 base = Image.alpha_composite(base, halo)
 base.alpha_composite(persp, (ox, oy))
@@ -87,36 +87,18 @@ f_body = ImageFont.truetype(os.path.join(F, 'Inter-Medium.ttf'), 22 * S)
 f_pill = ImageFont.truetype(os.path.join(F, 'Inter-Medium.ttf'), 17 * S)
 X = 72 * S
 
-# logo de la app (mismo dibujo que en la web), con su resplandor
+# icono de la app, con su resplandor
 L = 52 * S
-lg = Image.new('RGBA', (L, L), (0, 0, 0, 0))
-g = np.zeros((L, L, 4), np.float32)
-t = (np.mgrid[0:L, 0:L].sum(0) / (2 * L)).astype(np.float32)
-c0, c1, c2 = np.array((226, 207, 251), np.float32), np.array(mauve, np.float32), np.array((125, 90, 168), np.float32)
-col = np.where(t[..., None] < 0.5, c0 + (c1 - c0) * (t[..., None] * 2), c1 + (c2 - c1) * ((t[..., None] - 0.5) * 2))
-g[..., :3] = col
-g[..., 3] = 255
-lg = Image.fromarray(g.astype(np.uint8), 'RGBA')
-lm = Image.new('L', (L, L), 0)
-ImageDraw.Draw(lm).rounded_rectangle([0, 0, L - 1, L - 1], int(L * 0.28), fill=255)
-lg.putalpha(lm)
-ld = ImageDraw.Draw(lg)
-u = L / 32
-ld.ellipse([8.5 * u, 10.8 * u, 23.5 * u, 25.8 * u], fill='white')
-ld.polygon([(16 * u, 4.5 * u), (8.9 * u, 16.5 * u), (23.1 * u, 16.5 * u)], fill='white')
-for bx, by, bw in [(11, 15.6, 7.5), (13, 18.6, 8), (11.5, 21.6, 5.5)]:
-    ld.rounded_rectangle([bx * u, by * u, (bx + bw) * u, (by + 1.9) * u], u, fill=crust)
-ld.rectangle([17.4 * u, 12.6 * u, 18.6 * u, 24.4 * u], fill=(178, 143, 224))
-ld.rounded_rectangle([16.5 * u, 11.4 * u, 19.5 * u, 13.6 * u], 0.7 * u, fill=(178, 143, 224))
+lg = Image.open(os.path.join(DOCS, '..', 'brand', 'aetint-icon-1024.png')).convert('RGBA').resize((L, L), Image.LANCZOS)
 gl = Image.new('RGBA', base.size, (0, 0, 0, 0))
-ImageDraw.Draw(gl).rounded_rectangle([X, 66 * S, X + L, 66 * S + L], 14 * S, fill=mauve + (150,))
+ImageDraw.Draw(gl).rounded_rectangle([X, 66 * S, X + L, 66 * S + L], 14 * S, fill=accent + (150,))
 gl = gl.filter(ImageFilter.GaussianBlur(18 * S))
 base = Image.alpha_composite(base, gl)
 base.alpha_composite(lg, (X, 62 * S))
 d = ImageDraw.Draw(base)
 d.text((X + L + 16 * S, 62 * S + L // 2), 'AeTint', font=f_brand, fill=text, anchor='lm')
 
-# píldora: "Free & open source" en Archivo, con un punto mauve que brilla
+# píldora: "Free & open source" en Archivo, con un punto del acento que brilla
 py = 150 * S
 f_tag = ImageFont.truetype(os.path.join(F, 'ArchivoExpanded-ExtraBold.ttf'), 15 * S)
 label = 'Free & open source'
@@ -124,17 +106,17 @@ lw = d.textlength(label, font=f_tag)
 pw = int(18 * S + 10 * S + 12 * S + lw + 20 * S)
 glass = Image.new('RGBA', base.size, (0, 0, 0, 0))
 gd = ImageDraw.Draw(glass)
-gd.rounded_rectangle([X, py, X + pw, py + 38 * S], 19 * S, fill=(203, 166, 247, 26), outline=(203, 166, 247, 90), width=S)
+gd.rounded_rectangle([X, py, X + pw, py + 38 * S], 19 * S, fill=accent + (40,), outline=light + (110,), width=S)
 base = Image.alpha_composite(base, glass)
 dot = Image.new('RGBA', base.size, (0, 0, 0, 0))
 cx, cy = X + 18 * S + 5 * S, py + 19 * S
-ImageDraw.Draw(dot).ellipse([cx - 9 * S, cy - 9 * S, cx + 9 * S, cy + 9 * S], fill=mauve + (160,))
+ImageDraw.Draw(dot).ellipse([cx - 9 * S, cy - 9 * S, cx + 9 * S, cy + 9 * S], fill=accent + (160,))
 base = Image.alpha_composite(base, dot.filter(ImageFilter.GaussianBlur(6 * S)))
 d = ImageDraw.Draw(base)
-d.ellipse([cx - 5 * S, cy - 5 * S, cx + 5 * S, cy + 5 * S], fill=mauve)
-d.text((X + 18 * S + 10 * S + 12 * S, py + 19 * S), label, font=f_tag, fill=(226, 207, 251), anchor='lm')
+d.ellipse([cx - 5 * S, cy - 5 * S, cx + 5 * S, cy + 5 * S], fill=light)
+d.text((X + 18 * S + 10 * S + 12 * S, py + 19 * S), label, font=f_tag, fill=(214, 218, 246), anchor='lm')
 
-# título: tres líneas, la última con degradado lavanda → mauve → rosa
+# título: tres líneas, la última con degradado del texto al acento
 lines = ['Theme every', 'corner of', 'After Effects.']
 ty = 214 * S
 lh = 64 * S
@@ -145,7 +127,7 @@ gw = int(d.textlength(lines[2], font=f_h1)) + 4 * S
 mask = Image.new('L', (gw, lh + 20 * S), 0)
 ImageDraw.Draw(mask).text((0, 0), lines[2], font=f_h1, fill=255)
 gx = np.linspace(0, 1, gw, dtype=np.float32)[None, :, None]
-stops = [(0, lavender), (0.6, mauve), (1, pink)]
+stops = [(0, (190, 197, 243)), (0.55, light), (1, accent)]
 grad = np.zeros((mask.height, gw, 3), np.float32)
 for (p0, a0), (p1, a1) in zip(stops, stops[1:]):
     k = np.clip((gx - p0) / (p1 - p0), 0, 1)

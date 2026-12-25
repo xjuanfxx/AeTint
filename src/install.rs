@@ -179,10 +179,19 @@ pub struct Config {
     /// Imagen propia para la pantalla de inicio de AE (copia guardada en %LOCALAPPDATA%\AeTint).
     #[serde(default)]
     pub splash: Option<String>,
+    /// La última imagen propia elegida, para volver a ella después de probar un fondo de AeTint.
+    #[serde(default)]
+    pub splash_file: Option<String>,
     /// Pantalla de inicio: la imagen en un recuadro redondeado (true; en 2024 y anteriores el de Adobe) o en todo
     /// el lado derecho fundida con el panel (false, el modo normal).
     #[serde(default)]
     pub splash_frame: bool,
+    /// Diseño del splash ("fade", "frame", "full", "slant", "curve"). None = el de `splash_frame` (v0.4.4 y antes).
+    #[serde(default)]
+    pub splash_style: Option<String>,
+    /// La imagen del splash en dos tintas, con los colores de la paleta.
+    #[serde(default)]
+    pub splash_duo: bool,
     /// Punto de la imagen del splash que se quiere ver (0..1 en cada eje). None = lo elige AeTint (la zona con
     /// más interés).
     #[serde(default)]
@@ -197,9 +206,15 @@ fn yes() -> bool {
     true
 }
 
+impl Config {
+    pub fn style(&self) -> crate::splash::Style {
+        crate::splash::Style::from_id(self.splash_style.as_deref().unwrap_or(if self.splash_frame { "frame" } else { "fade" }))
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
-        Config { palette: Palette::default(), light: Palette::light_default(), overrides: BTreeMap::new(), selected: Vec::new(), menus: true, watcher: false, lang: default_lang(), sounds: true, splash: None, splash_frame: false, splash_focus: None }
+        Config { palette: Palette::default(), light: Palette::light_default(), overrides: BTreeMap::new(), selected: Vec::new(), menus: true, watcher: false, lang: default_lang(), sounds: true, splash: None, splash_file: None, splash_frame: false, splash_style: None, splash_duo: false, splash_focus: None }
     }
 }
 
@@ -316,7 +331,17 @@ pub fn store_splash(src: &Path) -> Result<String, String> {
 }
 
 pub fn load_config() -> Config {
-    load("config.json")
+    let mut c: Config = load("config.json");
+    if c.splash_file.is_none() {
+        c.splash_file = c.splash.clone().filter(|p| Path::new(p).is_file());
+    }
+    c
+}
+
+/// El splash de Adobe de una versión, para la vista previa: de la copia guardada o, si aún no hay, de lo instalado.
+pub fn splash_original(t: &Target) -> Option<image::RgbaImage> {
+    let b = fs::read(backup_path(t, FileKind::AeLib)).or_else(|_| fs::read(t.file(FileKind::AeLib))).ok()?;
+    crate::splash::original(&b)
 }
 pub fn save_config(c: &Config) {
     save("config.json", c)
@@ -577,7 +602,7 @@ pub fn probe(dir: &Path, cfg: &Config) {
                                     // AETINT_PROBE_SPLASH=<imagen>: prueba la pantalla de inicio y comprueba que cada PNG se lee
                                     if let Some(img) = std::env::var_os("AETINT_PROBE_SPLASH") {
                                         let res = crate::pe::Pe::parse(&a).map(|p| p.resources(&a)).unwrap_or_default();
-                                        match crate::splash::load(Path::new(&img)).and_then(|im| crate::splash::apply(&mut n, &res, &im, Some(&pal), !cfg.splash_frame, cfg.splash_focus)) {
+                                        match crate::splash::load(Path::new(&img)).and_then(|im| crate::splash::apply(&mut n, &res, &im, &pal, cfg.style(), cfg.splash_focus)) {
                                             Ok(k) => {
                                                 println!("  splash: {k} images written, size {} (same: {})", n.len(), n.len() == a.len());
                                                 for r in res.iter().filter(|r| crate::splash::NAMES.iter().any(|nm| r.is("PNG", nm))) {
@@ -651,10 +676,11 @@ pub fn build(t: &Target, cfg: &Config, st: &State) -> Result<Vec<(PathBuf, Vec<u
     }
     let mut na = a.apply(&oa, &blocks, &cfg.overrides)?;
     // pantalla de inicio propia
-    if let Some(sp) = cfg.splash.as_deref().filter(|p| Path::new(p).is_file()) {
-        let img = crate::splash::load(Path::new(sp))?;
+    if let Some(img) = crate::splash::source(cfg.splash.as_deref(), &pal) {
+        let img = img?;
+        let img = if cfg.splash_duo { crate::splash::duotone(&img, &pal) } else { img };
         let res = crate::pe::Pe::parse(&oa)?.resources(&oa);
-        crate::splash::apply(&mut na, &res, &img, Some(&pal), !cfg.splash_frame, cfg.splash_focus)?;
+        crate::splash::apply(&mut na, &res, &img, &pal, cfg.style(), cfg.splash_focus)?;
         crate::pe::fix_checksum(&mut na);
     }
     let mut out = Vec::new();

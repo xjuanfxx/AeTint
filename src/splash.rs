@@ -7,6 +7,7 @@
 //! sitio, sin cambiar el tamaño del archivo: se comprime y el hueco que sobra se rellena con un bloque PNG que
 //! los lectores ignoran (si no cabe a todo color, a 256 colores). "Restaurar" lo deshace con el resto del archivo.
 
+use crate::color::{self, Rgb};
 use crate::pe::Resource;
 use crate::remap::Pal;
 use image::{imageops::FilterType, DynamicImage, Rgba, RgbaImage};
@@ -128,23 +129,105 @@ fn rounded(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
     (r + 0.5 - d).clamp(0.0, 1.0)
 }
 
+/// Esquinas redondeadas en una miniatura (el renderizador por software no recorta con radio).
+pub fn round_corners(img: &mut RgbaImage, r: f32) {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        let a = rounded(x as f32 + 0.5, y as f32 + 0.5, 0.0, 0.0, w, h, r);
+        p[3] = (p[3] as f32 * a).round() as u8;
+    }
+}
+
 fn to8(c: [f32; 3]) -> [f32; 3] {
     c.map(|v| (v * 255.0).clamp(0.0, 255.0))
 }
 
-/// El panel y el logo con la paleta: el fondo con el color de los paneles, lo saturado ("Adobe") con el acento y
-/// lo neutro ("After Effects") con el color de texto, conservando el suavizado de las letras.
-fn recolor_panel(c: &Rgba<u8>, panel: &Rgba<u8>, pal: &Pal) -> [f32; 3] {
+/// Cobertura (0..1) de un píxel del panel (cuánto hay de letra y cuánto de panel) y si la letra es de color.
+fn coverage(c: &Rgba<u8>, panel: &Rgba<u8>) -> (f32, bool) {
     let reach = (0..3).map(|i| (panel[i] as f32).max(255.0 - panel[i] as f32)).fold(1.0f32, f32::max);
     let a = ((0..3).map(|i| (c[i] as f32 - panel[i] as f32).abs()).fold(0.0f32, f32::max) / reach).clamp(0.0, 1.0);
     // la saturación del color de la letra, no la del píxel: en el borde suavizado la letra está mezclada con el
     // panel y parece menos saturada; si se mirara el píxel, el filo de una letra de color pasaba al color del texto
-    let fg0: [f32; 3] = [0, 1, 2].map(|i| (panel[i] as f32 + (c[i] as f32 - panel[i] as f32) / a.max(0.08)).clamp(0.0, 255.0));
-    let (mx, mn) = (fg0[0].max(fg0[1]).max(fg0[2]), fg0[0].min(fg0[1]).min(fg0[2]));
-    let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
-    let fg = to8(if sat > 0.35 { pal.accent } else { pal.text });
-    let bg = to8(pal.panel);
-    [0, 1, 2].map(|i| bg[i] + (fg[i] - bg[i]) * a)
+    let fg: [f32; 3] = [0, 1, 2].map(|i| (panel[i] as f32 + (c[i] as f32 - panel[i] as f32) / a.max(0.08)).clamp(0.0, 255.0));
+    let (mx, mn) = (fg[0].max(fg[1]).max(fg[2]), fg[0].min(fg[1]).min(fg[2]));
+    (a, mx > 0.0 && (mx - mn) / mx > 0.35)
+}
+
+/// Lo que Adobe escribe en el panel (el nombre, los iconos), listo para ponerlo sobre cualquier fondo.
+struct Marks {
+    panel: Rgba<u8>,
+    icons: Vec<Icon>,
+    /// cobertura del interior de las letras de color y de las neutras: el rojo o el gris de Adobe no llegan a 1, y
+    /// sin ajustarla las letras salían a medio camino entre su color y el panel
+    peak: (f32, f32),
+}
+
+impl Marks {
+    fn find(orig: &RgbaImage, panel: Rgba<u8>, right: u32) -> Marks {
+        let icons = icons(orig, &panel, right);
+        let mut peak = (0.5f32, 0.5f32);
+        for y in 0..orig.height() {
+            for x in 0..right.min(orig.width()) {
+                let p = orig.get_pixel(x, y);
+                if p[3] < 255 || icons.iter().any(|m| m.has(x, y)) {
+                    continue;
+                }
+                let (a, coloured) = coverage(p, &panel);
+                let k = if coloured { &mut peak.0 } else { &mut peak.1 };
+                *k = k.max(a);
+            }
+        }
+        Marks { panel, icons, peak }
+    }
+
+    /// Color y opacidad de lo escrito en (x, y): lo saturado ("Adobe") con el acento, lo neutro ("After Effects")
+    /// con el color de texto, y los iconos con la caja del acento y el dibujo recortado en el color del panel.
+    fn at(&self, o: &Rgba<u8>, x: u32, y: u32, pal: &Pal) -> ([f32; 3], f32) {
+        if let Some(m) = self.icons.iter().find(|m| m.has(x, y)) {
+            let (fg, bg) = (to8(pal.accent), to8(pal.panel));
+            let least = o[0].min(o[1]).min(o[2]) as f32;
+            if m.on_rim(x, y) {
+                return (fg, 1.0 - m.drawn(least / self.panel[0].max(1) as f32));
+            }
+            let t = m.drawn((least - m.dark) / (m.light - m.dark).max(1.0));
+            return ([0, 1, 2].map(|i| fg[i] + (bg[i] - fg[i]) * t), 1.0);
+        }
+        let (a, coloured) = coverage(o, &self.panel);
+        if coloured {
+            (to8(pal.accent), (a / self.peak.0).min(1.0))
+        } else {
+            (to8(pal.text), (a / self.peak.1).min(1.0))
+        }
+    }
+}
+
+/// Icono del panel (la caja "Ae", el de Creative Cloud): su recuadro y el canal más bajo de la caja (`dark`) y del
+/// dibujo de dentro (`light`). Ese canal crece en proporción al dibujo, así que da su suavizado exacto.
+struct Icon {
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    dark: f32,
+    light: f32,
+    /// caja de varios colores (Creative Cloud): sus tonos claros no son dibujo, se descuentan
+    mixed: bool,
+}
+
+impl Icon {
+    fn drawn(&self, t: f32) -> f32 {
+        (if self.mixed { (t - 0.45) / 0.5 } else { t }).clamp(0.0, 1.0)
+    }
+
+    fn has(&self, x: u32, y: u32) -> bool {
+        x + 1 >= self.x0 && x <= self.x1 + 1 && y + 1 >= self.y0 && y <= self.y1 + 1
+    }
+
+    /// El filo de la caja y sus esquinas redondeadas (ahí lo claro es el panel, no el dibujo).
+    fn on_rim(&self, x: u32, y: u32) -> bool {
+        let m = ((self.x1 - self.x0) as f32 * 0.09).max(1.0) as u32;
+        x < self.x0 + m || x + m > self.x1 || y < self.y0 + m || y + m > self.y1
+    }
 }
 
 fn saturation(c: &Rgba<u8>) -> f32 {
@@ -152,10 +235,11 @@ fn saturation(c: &Rgba<u8>) -> f32 {
     if mx > 0.0 { (mx - mn) / mx } else { 0.0 }
 }
 
-/// Iconos del panel (la caja "Ae", el de Creative Cloud): manchas saturadas que llenan casi todo su recuadro.
-/// Devuelve su recuadro (x0, y0, x1, y1) y el color de la caja. Con el recolor normal la caja y sus letras
-/// acabarían del mismo tono; así la caja va con el acento y las letras con el color del panel.
-fn icons(orig: &RgbaImage, panel: &Rgba<u8>, right: u32) -> Vec<(u32, u32, u32, u32, Rgba<u8>)> {
+/// Busca los iconos: manchas saturadas que llenan casi todo su recuadro, sobre el panel claro de 2024 y anteriores.
+fn icons(orig: &RgbaImage, panel: &Rgba<u8>, right: u32) -> Vec<Icon> {
+    if panel[0].min(panel[1]).min(panel[2]) < 160 {
+        return Vec::new();
+    }
     let (w, h) = orig.dimensions();
     let right = right.min(w);
     let on = |x: u32, y: u32| {
@@ -186,24 +270,26 @@ fn icons(orig: &RgbaImage, panel: &Rgba<u8>, right: u32) -> Vec<(u32, u32, u32, 
             let min = (w as f32 * 0.02) as u32;
             let square = bw.max(bh) as f32 / bw.min(bh) as f32 <= 1.3;
             if bw >= min && bh >= min && square && n as f32 >= 0.8 * (bw * bh) as f32 {
-                // el color de la caja: cerca del borde izquierdo, a media altura (fuera de las letras)
-                let boxc = *orig.get_pixel(x0 + bw / 12, y0 + bh / 2);
-                out.push((x0, y0, x1, y1, boxc));
+                let mut ic = Icon { x0, y0, x1, y1, dark: 0.0, light: 0.0, mixed: false };
+                let mut v: Vec<u8> = Vec::new();
+                for y in y0..=y1 {
+                    for x in x0..=x1 {
+                        if !ic.on_rim(x, y) {
+                            let p = orig.get_pixel(x, y);
+                            v.push(p[0].min(p[1]).min(p[2]));
+                        }
+                    }
+                }
+                v.sort_unstable();
+                ic.dark = v[v.len() / 3] as f32;
+                ic.light = v[v.len() * 98 / 100] as f32;
+                let mid = v.iter().filter(|&&k| (0.06..0.5).contains(&((k as f32 - ic.dark) / (ic.light - ic.dark).max(1.0)))).count();
+                ic.mixed = mid * 5 > v.len();
+                out.push(ic);
             }
         }
     }
     out
-}
-
-/// Un píxel de icono: entre el acento (la caja) y el color del panel (letras y filo suavizado), según lo cerca
-/// que estaba de la caja o del panel original.
-fn recolor_icon(c: &Rgba<u8>, boxc: &Rgba<u8>, panel: &Rgba<u8>, pal: &Pal) -> [f32; 3] {
-    let (db, dp) = (diff(c, boxc) as f32, diff(c, panel) as f32);
-    let t = if db + dp > 0.0 { db / (db + dp) } else { 0.0 };
-    let t = ((t - 0.15) / 0.55).clamp(0.0, 1.0);
-    let t = t * t * (3.0 - 2.0 * t);
-    let (fg, bg) = (to8(pal.accent), to8(pal.panel));
-    [0, 1, 2].map(|i| fg[i] + (bg[i] - fg[i]) * t)
 }
 
 /// Curva suave (smootherstep): sin pendiente en los extremos, así no se ve dónde empieza ni dónde acaba el fundido.
@@ -247,106 +333,535 @@ fn fade_span(orig: &RgbaImage, panel: &Rgba<u8>, x0: u32) -> (u32, u32) {
     (start, end)
 }
 
-/// La imagen del usuario en la zona de la ilustración, el panel con la paleta y las esquinas como estaban.
-fn compose(orig: &RgbaImage, user: &DynamicImage, pal: Option<&Pal>, fade: bool, focus: Option<(f32, f32)>) -> RgbaImage {
+/// Cómo se coloca la imagen en la tarjeta.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Style {
+    /// ocupa el lado derecho y se funde con el panel
+    Fade,
+    /// en un recuadro redondeado (en 2024 y anteriores, el de Adobe)
+    Frame,
+    /// llena toda la tarjeta, velada por la izquierda para que se lea el texto
+    Full,
+    /// corte en diagonal con dos franjas del acento
+    Slant,
+    /// corte en arco con dos anillos del acento
+    Curve,
+    /// la imagen entera y, sobre ella, una placa de cristal líquido con el texto
+    Glass,
+    /// un marco con copias que se repiten y se desvanecen hacia atrás
+    Echo,
+    /// tiras inclinadas a distinta altura
+    Slats,
+    /// se deshace en cuadros
+    Pixels,
+    /// aparece entre puntos de imprenta
+    Halftone,
+    /// un montón de fotos
+    Photos,
+    /// un marco de neón
+    Neon,
+}
+
+impl Style {
+    pub const ALL: [(Style, &'static str); 12] = [(Style::Fade, "fade"), (Style::Frame, "frame"), (Style::Full, "full"), (Style::Slant, "slant"), (Style::Curve, "curve"), (Style::Glass, "glass"), (Style::Echo, "echo"), (Style::Slats, "slats"), (Style::Pixels, "pixels"), (Style::Halftone, "halftone"), (Style::Photos, "photos"), (Style::Neon, "neon")];
+
+    pub fn from_id(id: &str) -> Style {
+        Style::ALL.iter().find(|s| s.1 == id).map_or(Style::Fade, |s| s.0)
+    }
+
+    pub fn index(self) -> usize {
+        Style::ALL.iter().position(|s| s.0 == self).unwrap_or(0)
+    }
+}
+
+/// Distancia con signo a un rectángulo redondeado de centro `c`, medio lado `half` y radio `r` (negativa dentro).
+fn sd_box(p: (f32, f32), c: (f32, f32), half: (f32, f32), r: f32) -> f32 {
+    let (qx, qy) = ((p.0 - c.0).abs() - half.0 + r, (p.1 - c.1).abs() - half.1 + r);
+    (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r
+}
+
+/// Color de la imagen en (x, y), en píxeles, interpolado.
+fn sample(img: &RgbaImage, x: f32, y: f32) -> [f32; 3] {
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    let (x, y) = (x - 0.5, y - 0.5);
+    let (fx, fy) = (x - x.floor(), y - y.floor());
+    let at = |dx: i32, dy: i32| img.get_pixel((x.floor() as i32 + dx).clamp(0, w - 1) as u32, (y.floor() as i32 + dy).clamp(0, h - 1) as u32);
+    let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+    [0, 1, 2].map(|i| (a[i] as f32 * (1.0 - fx) + b[i] as f32 * fx) * (1.0 - fy) + (c[i] as f32 * (1.0 - fx) + d[i] as f32 * fx) * fy)
+}
+
+fn over(under: [f32; 3], fg: [f32; 3], a: f32) -> [f32; 3] {
+    [0, 1, 2].map(|i| under[i] + (fg[i] - under[i]) * a)
+}
+
+/// Número pseudoaleatorio (0..1) fijo para cada casilla.
+fn cell(x: i32, y: i32) -> f32 {
+    let mut v = (x as u32).wrapping_mul(0x27D4_EB2D) ^ (y as u32).wrapping_mul(0x1656_67B1);
+    v ^= v >> 15;
+    v = v.wrapping_mul(0x85EB_CA6B);
+    v ^= v >> 13;
+    (v & 0xFFFF) as f32 / 65535.0
+}
+
+/// Contraste mínimo del texto blanco que AE escribe al arrancar.
+const READABLE: f32 = 6.0;
+
+/// Fuerza del velo (0..1) para que ese texto se lea sobre `behind`: la de siempre si ya se lee, y solo más si la
+/// imagen es clara.
+fn veil(behind: &RgbaImage, area: (f32, f32), panel: [f32; 3], least: f32) -> f32 {
+    let (w, h) = behind.dimensions();
+    let (x0, x1) = ((area.0 * w as f32) as u32, (area.1 * w as f32) as u32);
+    let mut px: Vec<Rgb> = Vec::new();
+    for y in (0..h).step_by(6) {
+        for x in (x0..x1.min(w)).step_by(6) {
+            let p = behind.get_pixel(x, y);
+            px.push([0, 1, 2].map(|i| p[i] as f32 / 255.0));
+        }
+    }
+    if px.is_empty() {
+        return least;
+    }
+    // lo más claro que queda detrás, sin contar un brillo suelto
+    px.sort_by(|a, b| color::contrast(*b, [1.0; 3]).total_cmp(&color::contrast(*a, [1.0; 3])));
+    let bright = px[px.len() * 96 / 100];
+    let panel = panel.map(|v| v / 255.0);
+    let mut v = least;
+    while v < 0.92 && color::contrast([0, 1, 2].map(|i| bright[i] + (panel[i] - bright[i]) * v), [1.0; 3]) < READABLE {
+        v += 0.02;
+    }
+    v
+}
+
+/// Pintor de un diseño: color y cuánto tapa el panel, para un punto de la tarjeta. Las medidas van en anchos de
+/// tarjeta: x de 0 a 1, y de 0 a `tall` (≈ 0.667). AE escribe a la izquierda, hasta x = 0.42.
+type Painter<'a> = Box<dyn Fn(f32, f32) -> ([f32; 3], f32) + 'a>;
+
+fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, pal: &Pal, cw: f32, tall: f32) -> Option<Painter<'a>> {
+    let flat = to8(pal.panel);
+    let deep = to8(pal.base);
+    let accent = to8(pal.accent);
+    let warm = to8(tint(pal.accent, 55.0, 1.08));
+    let white = [255.0; 3];
+    let cov = move |d: f32| (0.5 - d * cw).clamp(0.0, 1.0);
+    // la imagen recortada para un hueco de esas medidas
+    let art = |w: f32, h: f32| cover(user, (w * cw).round().max(1.0) as u32, (h * cw).round().max(1.0) as u32, focus);
+    let mid = tall / 2.0;
+    Some(match style {
+        Style::Glass => {
+            let sharp = art(1.0, tall);
+            let blur = image::imageops::fast_blur(&sharp, 0.0052 * cw);
+            // la placa: las letras de Adobe empiezan en x = 0.043
+            let (l, r, m, rad) = (0.015, 0.462, 0.015, 0.05);
+            let (c, half) = (((l + r) / 2.0, mid), ((r - l) / 2.0, mid - m));
+            let bevel = 0.042;
+            // velo de la placa: más fuerte si la imagen de detrás es clara
+            let haze = veil(&blur, (l + bevel, r - bevel), flat, 0.50);
+            Box::new(move |x, y| {
+                let d = sd_box((x, y), c, half, rad);
+                let out = sample(&sharp, x * cw, y * cw);
+                // sombra suave que despega la placa del fondo
+                let sd = sd_box((x, y - 0.010), c, half, rad);
+                let ground = out.map(|v| v * (1.0 - 0.42 * (-(sd.max(0.0) / 0.022)).exp()));
+                let a = cov(d);
+                if a <= 0.0 {
+                    return (ground, 1.0);
+                }
+                let e = 0.0015;
+                let (nx, ny) = (sd_box((x + e, y), c, half, rad) - d, sd_box((x, y + e), c, half, rad) - d);
+                let len = (nx * nx + ny * ny).sqrt().max(1e-6);
+                let (nx, ny) = (nx / len, ny / len);
+                // el canto es curvo: cuanto más cerca del filo, más dobla lo que hay detrás (y cada color, distinto)
+                let k = (-d / bevel).clamp(0.0, 1.0);
+                let bend = 1.0 - (1.0 - (1.0 - k).powi(2)).max(0.0).sqrt();
+                let inner = smoother(k);
+                let look = |spread: f32, ch: usize| {
+                    let s = bend * 0.085 * spread;
+                    let (px, py) = ((x - nx * s) * cw, (y - ny * s) * cw);
+                    let (a, b) = (sample(&sharp, px, py)[ch], sample(&blur, px, py)[ch]);
+                    a + (b - a) * (0.10 + 0.90 * inner)
+                };
+                let mut g = [look(0.90, 0), look(1.0, 1), look(1.12, 2)];
+                // un velo del color del panel, para que se lea el texto; el canto queda más claro y transparente
+                let base = 0.06 + 0.44 * inner;
+                // con una imagen clara, entero ya donde empiezan las letras, no solo en el centro de la placa
+                let early = ((haze - 0.50) * 14.0).clamp(0.0, 1.0) * smoother(k / 0.62);
+                g = over(g, flat, base + (haze - base) * early);
+                g = over(g, white, 0.030 + 0.05 * (1.0 - inner));
+                // luz: entra por arriba a la izquierda y sale por la esquina contraria
+                let lit = (nx * -0.62 + ny * -0.78).abs().powi(3);
+                let edge = (-(-d).max(0.0) * cw / (cw * 0.0017).max(0.9)).exp();
+                let sheen = (-(-d).max(0.0) / 0.011).exp();
+                g = over(g, white, (edge * (0.16 + 0.74 * lit) + sheen * 0.20 * lit).min(0.95));
+                (over(ground, g, a), 1.0)
+            })
+        }
+        Style::Echo => {
+            let (c, half, rad) = ((0.735, mid), (0.232, tall * 0.425), 0.034);
+            let art = art(half.0 * 2.0, half.1 * 2.0);
+            Box::new(move |x, y| {
+                let (mut col, mut t) = (flat, 0.0f32);
+                for k in (0..5).rev() {
+                    let f = k as f32;
+                    let s = 1.0 - 0.115 * f;
+                    let ck = (c.0 - 0.040 * f - half.0 * (1.0 - s) * 0.62, c.1);
+                    let hk = (half.0 * s, half.1 * s);
+                    let d = sd_box((x, y), ck, hk, rad * s);
+                    // sombra de cada copia sobre la de detrás
+                    let sh = 0.5 * (-(d.max(0.0) / 0.016)).exp() * if k < 4 { 1.0 } else { 0.0 };
+                    col = over(col, deep, sh * t);
+                    let a = cov(d);
+                    if a > 0.0 {
+                        let p = sample(&art, ((x - ck.0) / s + half.0) * cw, ((y - ck.1) / s + half.1) * cw);
+                        let ghost = [0, 1, 2].map(|i| p[i] * 0.45 + [accent, warm][k % 2][i] * 0.42);
+                        let p = if k == 0 { p } else { over(ghost, flat, 0.17 * f) };
+                        // filo claro
+                        let p = over(p, white, if k == 0 { 0.0 } else { 0.35 * (-(-d).max(0.0) * cw / 1.1).exp() * (1.0 - 0.18 * f) });
+                        col = over(col, p, a);
+                        t = t.max(a);
+                    } else {
+                        t = t.max(0.0);
+                    }
+                }
+                (col, t)
+            })
+        }
+        Style::Slats => {
+            let art = art(1.0, tall);
+            let slope = 0.112;
+            Box::new(move |x, y| {
+                let (mut col, mut t) = (flat, 0.0f32);
+                for (k, up) in [0.070, 0.022, 0.056, 0.012, 0.064].into_iter().enumerate() {
+                    let x0 = 0.436 + 0.1185 * k as f32;
+                    let (top, bottom) = (up, up + tall - 0.097);
+                    // paralelogramo: la base en x0, inclinado hacia la derecha al subir
+                    let left = x0 + (bottom - y) * slope;
+                    let n = (1.0 + slope * slope).sqrt();
+                    let d = ((left - x) / n).max((x - left - 0.106) / n).max(top - y).max(y - bottom);
+                    let a = cov(d);
+                    if a > 0.0 {
+                        col = over(col, sample(&art, x * cw, (y - up + 0.097 - up) * cw), a);
+                        t = t.max(a);
+                    }
+                    // línea del acento bajo cada tira
+                    let d = ((left - x) / n).max((x - left - 0.106) / n).max(bottom + 0.008 - y).max(y - bottom - 0.013);
+                    let a = cov(d);
+                    if a > 0.0 {
+                        col = over(col, if k % 2 == 0 { accent } else { warm }, a);
+                    }
+                }
+                (col, t)
+            })
+        }
+        Style::Pixels => {
+            let art = art(1.0, tall);
+            Box::new(move |x, y| {
+                let c = 1.0 / 38.0;
+                let (i, j) = ((x / c).floor() as i32, (y / c).floor() as i32);
+                let reach = ((i as f32 * c - 0.435) / 0.33).clamp(0.0, 1.0).powf(1.25);
+                let r = cell(i, j);
+                if r < reach || reach >= 1.0 {
+                    (sample(&art, x * cw, y * cw), 1.0)
+                } else if reach > 0.0 && r < reach + 0.085 {
+                    (if cell(j, i) < 0.62 { accent } else { warm }, 0.0)
+                } else {
+                    (flat, 0.0)
+                }
+            })
+        }
+        Style::Halftone => {
+            let art = art(1.0, tall);
+            Box::new(move |x, y| {
+                let c = 0.0155;
+                let (u, v) = ((x + y) / c / std::f32::consts::SQRT_2, (x - y) / c / std::f32::consts::SQRT_2);
+                let d = ((u - u.round()).powi(2) + (v - v.round()).powi(2)).sqrt();
+                // el tamaño del punto sale de dónde está su centro, para que sea un círculo entero
+                let cx = (u.round() + v.round()) * c * std::f32::consts::SQRT_2 / 2.0;
+                let t = ((cx - 0.43) / 0.34).clamp(0.0, 1.0);
+                let a = ((t * 0.80 - d) * c * cw + 0.5).clamp(0.0, 1.0) * if t > 0.0 { 1.0 } else { 0.0 };
+                // los puntos pequeños tiran al acento
+                let p = over(over(sample(&art, x * cw, y * cw), accent, 0.75 * (1.0 - t).powi(2)), flat, 0.0);
+                (over(flat, p, a), a)
+            })
+        }
+        Style::Photos => {
+            let half = 0.224;
+            let border = 0.014;
+            let art = art((half - border) * 2.0, (half - border) * 2.0);
+            let paper = to8(color::mix(pal.text, [1.0; 3], 0.55));
+            Box::new(move |x, y| {
+                let (mut col, mut t) = (flat, 0.0f32);
+                for (k, (deg, dx, dy, tone)) in [(9.0f32, 0.022f32, 0.016f32, accent), (-6.5, -0.004, 0.006, warm), (2.0, 0.0, 0.0, paper)].into_iter().enumerate() {
+                    let (sin, cos) = deg.to_radians().sin_cos();
+                    let (px, py) = (x - 0.708 - dx, y - mid - dy);
+                    let (rx, ry) = (px * cos - py * sin, px * sin + py * cos);
+                    let sd = sd_box((rx, ry - 0.010), (0.0, 0.0), (half, half), 0.004);
+                    let shade = 0.55 * (1.0 - smoother((sd + 0.012) / 0.042));
+                    col = over(col, [6.0, 6.0, 10.0], shade);
+                    t = t.max(shade);
+                    let a = cov(sd_box((rx, ry), (0.0, 0.0), (half, half), 0.004));
+                    if a > 0.0 {
+                        let mut p = tone;
+                        if k == 2 {
+                            let i = half - border;
+                            p = over(p, sample(&art, (rx + i) * cw, (ry + i) * cw), cov(sd_box((rx, ry), (0.0, 0.0), (i, i), 0.002)));
+                        }
+                        col = over(col, p, a);
+                        t = t.max(a);
+                    }
+                }
+                (col, t)
+            })
+        }
+        Style::Neon => {
+            let (c, half, rad) = ((0.712, mid - 0.006), (0.246, tall * 0.392), 0.042);
+            let art = art(half.0 * 2.0, half.1 * 2.0);
+            Box::new(move |x, y| {
+                let d = sd_box((x, y), c, half, rad);
+                let d2 = sd_box((x, y), (c.0 + 0.016, c.1 + 0.018), half, rad);
+                // el panel se oscurece alrededor, para que el neón destaque sin tocar el texto
+                let near = smoother((x - 0.30) / 0.22);
+                let mut col = over(flat, deep, 0.75 * near);
+                col = over(col, sample(&art, (x - c.0 + half.0) * cw, (y - c.1 + half.1) * cw), cov(d));
+                // cada tubo: halo ancho, halo corto y el núcleo casi blanco
+                for (d, tone, wide, k) in [(d2, warm, 0.0016, 0.55f32), (d, accent, 0.0036, 1.0)] {
+                    let far = (d.abs() - wide).max(0.0);
+                    let halo = (0.50 * (-far / 0.030).exp() + 0.75 * (-far / 0.008).exp()) * k * near;
+                    let core = cov(d.abs() - wide);
+                    let hot = over(tone, white, 0.72);
+                    col = [0, 1, 2].map(|i| 255.0 - (255.0 - col[i]) * (1.0 - (tone[i] / 255.0 * halo).min(0.97)));
+                    col = over(col, hot, core);
+                }
+                (col, near)
+            })
+        }
+        _ => return None,
+    })
+}
+
+/// La imagen en dos tintas con la paleta: del fondo al acento y del acento al texto, según la luz.
+pub fn duotone(img: &DynamicImage, pal: &Pal) -> DynamicImage {
+    let mut i = img.to_rgba8();
+    let luma = |p: &Rgba<u8>| (p[0] as u32 * 54 + p[1] as u32 * 183 + p[2] as u32 * 19) as usize >> 8;
+    let mut hist = [0u32; 256];
+    i.pixels().for_each(|p| hist[luma(p)] += 1);
+    // se estira el contraste: del 2 % más oscuro al 2 % más claro
+    let total: u32 = hist.iter().sum();
+    let cut = |rev: bool| {
+        let mut n = 0;
+        (0..256).map(|k| if rev { 255 - k } else { k }).find(|&k| { n += hist[k]; n > total / 50 }).unwrap_or(0) as f32
+    };
+    let (lo, hi) = (cut(false), cut(true));
+    let map: Vec<[u8; 3]> = (0..256).map(|k| {
+        let t = ((k as f32 - lo) / (hi - lo).max(1.0)).clamp(0.0, 1.0);
+        color::to_u8(if t < 0.5 { color::mix(pal.base, pal.accent, t * 2.0) } else { color::mix(pal.accent, pal.text, t * 2.0 - 1.0) })
+    }).collect();
+    i.pixels_mut().for_each(|p| { let c = map[luma(p)]; (p[0], p[1], p[2]) = (c[0], c[1], c[2]); });
+    DynamicImage::ImageRgba8(i)
+}
+
+/// Franjas del acento junto a un corte: `d` = distancia al corte hacia el panel, `u` = 1 % del ancho.
+fn stripes(d: f32, u: f32) -> f32 {
+    let band = |from: f32, to: f32| ((d - from + 0.5).clamp(0.0, 1.0) * (to - d + 0.5).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    band(1.1 * u, 1.75 * u).max(band(2.7 * u, 2.95 * u) * 0.55)
+}
+
+/// El splash compuesto. Devuelve también qué píxeles tienen imagen: lo demás (panel, letras) se guarda siempre exacto.
+fn compose(orig: &RgbaImage, user: &DynamicImage, pal: &Pal, style: Style, focus: Option<(f32, f32)>) -> (RgbaImage, Vec<bool>) {
     let (w, h) = orig.dimensions();
-    let panel = *orig.get_pixel((w as f32 * 0.03) as u32, (h as f32 * 0.6) as u32);
+    let wf = w as f32;
+    let panel = *orig.get_pixel((wf * 0.03) as u32, (h as f32 * 0.6) as u32);
     let (x0, y0, x1, y1) = art_box(orig, &panel);
-    // ¿la ilustración llega a los bordes (fundido por la izquierda) o es un recuadro con márgenes?
+    // ¿la ilustración de Adobe llega a los bordes (2025+) o es un recuadro con márgenes (2024 y anteriores)?
     let band = (w / 100).max(2);
     let edge = x1 + band + 3 >= w && y0 <= band + 3 && y1 + band + 3 >= h;
+    // la tarjeta opaca (en 2025+ la rodea una sombra transparente)
+    let opaque = |x: u32, y: u32| orig.get_pixel(x, y)[3] == 255;
+    let top = (0..h / 2).find(|&y| opaque(w * 3 / 4, y)).unwrap_or(0);
+    let bottom = (h / 2..h).rev().find(|&y| opaque(w * 3 / 4, y)).unwrap_or(h - 1);
+    let left = (0..w / 2).find(|&x| opaque(x, h / 2)).unwrap_or(0);
+    let right = (w / 2..w).rev().find(|&x| opaque(x, h / 2)).unwrap_or(w - 1);
+    let (cw, ch) = ((right - left + 1) as f32, (bottom - top + 1) as f32);
+    let at = |k: f32| left as f32 + cw * k;
     // fundido ancho y suave: empieza en el hueco entre el logo y la ilustración y entra en la imagen
     let (fs, fe) = fade_span(orig, &panel, x0);
-    // degradado: la imagen ocupa todo el lado derecho y se funde con el panel. Recuadro: la imagen en un
-    // rectángulo redondeado con margen. En 2024 y anteriores es el de Adobe; en 2025+ la ilustración de Adobe llega
-    // a los bordes, así que se arma uno con el mismo margen por los tres lados, empezando tras el texto del logo.
-    let (x0, y0, x1, y1) = if edge && !fade {
-        // dónde empieza la tarjeta opaca (las esquinas y la sombra de alrededor son transparentes)
-        let opaque = |x: u32, y: u32| orig.get_pixel(x, y)[3] == 255;
-        let top = (0..h / 2).find(|&y| opaque(w * 3 / 4, y)).unwrap_or(0);
-        let bottom = (h / 2..h).rev().find(|&y| opaque(w * 3 / 4, y)).unwrap_or(h - 1);
-        let right = (w / 2..w).rev().find(|&x| opaque(x, h / 2)).unwrap_or(w - 1);
-        let m = (w as f32 * 0.02) as u32;
-        // empieza donde empezaba la ilustración de Adobe: a la izquierda AE escribe al arrancar el aviso legal
-        // y el progreso, que llegan casi al 40 % del ancho
-        let left = x0.max((w as f32 * 0.42) as u32);
-        (left, top + m, right.saturating_sub(m), bottom.saturating_sub(m))
+    // a la izquierda de aquí están las letras de Adobe; a la derecha, su ilustración (se tapa)
+    let written = if edge { fs } else { x0 };
+    let marks = Marks::find(orig, panel, written);
+    let flat = to8(pal.panel);
+    let accent = to8(pal.accent);
+
+    // el corte diagonal y el arco dejan libre el sitio donde AE escribe al arrancar (hasta el 42 % del ancho)
+    let slant = |y: f32| at(0.565 - 0.17 * (y - top as f32) / ch);
+    let (arc_x, arc_y, arc_r) = (at(1.04), top as f32 + ch / 2.0, cw * 0.605);
+    let frame = if edge {
+        let m = (wf * 0.02) as u32;
+        (x0.max((wf * 0.42) as u32), top + m, right.saturating_sub(m), bottom.saturating_sub(m))
     } else {
         (x0, y0, x1, y1)
     };
-    let (ax, ay) = if fade { (fs, 0) } else { (x0, y0) };
-    let (aw, ah) = if fade { (w - ax, h) } else { (x1 - x0 + 1, y1 - y0 + 1) };
+    let paint = painter(style, user, focus, pal, cw, ch / cw);
+    // rectángulo que ocupa la imagen
+    let (ax, ay, aw, ah) = match style {
+        Style::Fade => (fs, 0, w - fs, h),
+        Style::Frame => (frame.0, frame.1, frame.2 - frame.0 + 1, frame.3 - frame.1 + 1),
+        Style::Full => (0, 0, w, h),
+        Style::Slant => {
+            let x = slant(bottom as f32) as u32;
+            (x, 0, w - x, h)
+        }
+        Style::Curve => {
+            let x = (arc_x - arc_r) as u32;
+            (x, 0, w - x, h)
+        }
+        // los demás los dibuja su pintor
+        _ => (0, 0, 1, 1),
+    };
     let art = cover(user, aw, ah, focus);
-    // tarjeta con filo (2024 y anteriores): en modo degradado el filo se conserva encima de la imagen
-    let rim = if fade && !edge { (w / 500).max(1) } else { 0 };
+    // opacidad de la imagen y de las franjas del acento en cada píxel
+    let place = |x: f32, y: f32| -> (f32, f32) {
+        match style {
+            Style::Fade => (smoother((x - fs as f32) / (fe - fs).max(1) as f32), 0.0),
+            Style::Frame => (rounded(x, y, frame.0 as f32, frame.1 as f32, frame.2 as f32 + 1.0, frame.3 as f32 + 1.0, wf * 0.027), 0.0),
+            Style::Full => (0.16 + 0.84 * smoother(((x - left as f32) / cw - 0.30) / 0.42), 0.0),
+            Style::Slant => {
+                // distancia perpendicular al corte
+                let k = 0.17 * cw / ch;
+                let d = (x - slant(y)) / (1.0 + k * k).sqrt();
+                ((d + 0.5).clamp(0.0, 1.0), stripes(-d, cw * 0.01))
+            }
+            Style::Curve => {
+                let d = arc_r - ((x - arc_x).powi(2) + (y - arc_y).powi(2)).sqrt();
+                ((d + 0.5).clamp(0.0, 1.0), stripes(-d, cw * 0.01))
+            }
+            _ => (0.0, 0.0),
+        }
+    };
+    // filo de 1 px de la tarjeta en 2024 y anteriores
+    let rim = if edge { 0 } else { (w / 500).max(1) };
     let near_rim = |x: u32, y: u32| {
         (1..=rim).any(|k| {
-            let t = |xx: i64, yy: i64| xx < 0 || yy < 0 || xx >= w as i64 || yy >= h as i64 || orig.get_pixel(xx as u32, yy as u32)[3] < 255;
+            let out = |xx: i64, yy: i64| xx < 0 || yy < 0 || xx >= w as i64 || yy >= h as i64 || orig.get_pixel(xx as u32, yy as u32)[3] < 255;
             let (x, y, k) = (x as i64, y as i64, k as i64);
-            t(x - k, y) || t(x + k, y) || t(x, y - k) || t(x, y + k)
+            out(x - k, y) || out(x + k, y) || out(x, y - k) || out(x, y + k)
         })
     };
-    let radius = w as f32 * 0.027;
-    let flat = match pal {
-        Some(p) => to8(p.panel),
-        None => [panel[0] as f32, panel[1] as f32, panel[2] as f32],
-    };
-    let marks = if pal.is_some() { icons(orig, &panel, ax) } else { Vec::new() };
     let mut out = orig.clone();
+    let mut soft = vec![false; (w * h) as usize];
     for y in 0..h {
         for x in 0..w {
             let o = orig.get_pixel(x, y);
-            let in_box = x >= ax && x < ax + aw && y >= ay && y < ay + ah;
-            // fuera de la ilustración: el panel (y el logo) con la paleta
-            // recuadro armado (2025+): a la derecha del texto estaba la ilustración de Adobe; ahí va el panel liso
-            let left = if in_box || (edge && !fade && x >= fs) {
-                flat
-            } else {
-                match pal {
-                    Some(p) => match marks.iter().find(|m| x >= m.0 && x <= m.2 && y >= m.1 && y <= m.3) {
-                        Some(m) => recolor_icon(o, &m.4, &panel, p),
-                        None => recolor_panel(o, &panel, p),
-                    },
-                    None => [o[0] as f32, o[1] as f32, o[2] as f32],
-                }
-            };
-            let col = if !in_box {
-                left
-            } else if rim > 0 && (o[3] < 255 || near_rim(x, y)) {
-                // el filo de la tarjeta, con la paleta: junto al panel se ve y sobre la imagen se desvanece con el
-                // mismo degradado (si se quedara entero, era una línea oscura alrededor de la imagen)
-                let edge_col = match pal {
-                    Some(p) => recolor_panel(o, &panel, p),
-                    None => [o[0] as f32, o[1] as f32, o[2] as f32],
-                };
-                let u = ((x as f32 + 0.5 - fs as f32) / (fe - fs).max(1) as f32).clamp(0.0, 1.0);
-                let t = smoother(u);
+            let (t, line) = place(x as f32 + 0.5, y as f32 + 0.5);
+            let inside = x >= ax && x < ax + aw && y >= ay && y < ay + ah;
+            let t = if inside { t } else { 0.0 };
+            // los píxeles transparentes (esquinas) con el color del panel: AE escala el splash sin premultiplicar, y
+            // el color que tengan se cuela por el borde
+            let mut col = flat;
+            if o[3] > 0 && t > 0.0 {
                 let p = art.get_pixel(x - ax, y - ay);
-                [0, 1, 2].map(|i| edge_col[i] + (p[i] as f32 - edge_col[i]) * t)
-            } else {
-                let u = ((x as f32 + 0.5 - fs as f32) / (fe - fs).max(1) as f32).clamp(0.0, 1.0);
-                let p = art.get_pixel(x - ax, y - ay);
-                let a = [p[0] as f32, p[1] as f32, p[2] as f32];
-                let t = if fade {
-                    // fundido limpio (sin copia desenfocada: los brillos se volvían manchas borrosas)
-                    smoother(u)
-                } else {
-                    rounded(x as f32 + 0.5, y as f32 + 0.5, x0 as f32, y0 as f32, x1 as f32 + 1.0, y1 as f32 + 1.0, radius)
-                };
-                // debajo, el panel liso: en las esquinas del recuadro el original tiene el filo de la ilustración de
-                // Adobe, y recolorearlo dejaba otro color asomando por la curva
-                let under = flat;
                 // un poco de ruido donde mezcla, para que el degradado no haga escalones
-                let n = if t > 0.0 && t < 1.0 { dither(x, y) } else { 0.0 };
-                [0, 1, 2].map(|i| under[i] + (a[i] - under[i]) * t + n)
-            };
-            // los píxeles transparentes (esquinas) con el color del panel: AE escala el splash sin premultiplicar, y el
-            // color que tengan se cuela por el borde (con el del texto se veía un recuadro claro detrás de la curva)
-            let col = if o[3] == 0 { flat } else { col };
+                let n = if t < 1.0 { dither(x, y) } else { 0.0 };
+                col = over(flat, [p[0] as f32, p[1] as f32, p[2] as f32], t).map(|v| v + n);
+                soft[(y * w + x) as usize] = true;
+            }
+            let mut t = t;
+            if let (Some(paint), true) = (&paint, o[3] > 0) {
+                let c;
+                (c, t) = paint((x as f32 + 0.5 - left as f32) / cw, (y as f32 + 0.5 - top as f32) / cw);
+                if c != flat {
+                    let n = dither(x, y);
+                    col = c.map(|v| (v + n).clamp(0.0, 255.0));
+                    soft[(y * w + x) as usize] = true;
+                }
+            }
+            if line > 0.0 && o[3] > 0 {
+                col = over(col, accent, line);
+            }
+            if x < written && o[3] > 0 {
+                // las letras y los iconos, encima de lo que haya, con su suavizado
+                let (fg, a) = marks.at(o, x, y, pal);
+                if a > 0.004 {
+                    // el filo de la tarjeta se desvanece donde está la imagen
+                    let a = if rim > 0 && near_rim(x, y) { a * (1.0 - t) } else { a };
+                    col = over(col, fg, a);
+                    soft[(y * w + x) as usize] = false;
+                }
+            } else if rim > 0 && o[3] > 0 && near_rim(x, y) {
+                let (fg, a) = marks.at(o, x, y, pal);
+                col = over(col, fg, a * (1.0 - t));
+            }
+            // la sombra casi transparente de alrededor (2025+): lisa. Su color no se ve, pero con el ruido que traía
+            // gastaba buena parte del sitio que necesita la imagen
+            if edge && o[3] < 90 {
+                col = flat;
+                soft[(y * w + x) as usize] = false;
+            }
             out.put_pixel(x, y, Rgba([col[0].round() as u8, col[1].round() as u8, col[2].round() as u8, o[3]]));
         }
     }
+    (out, soft)
+}
+
+/// Predicción Paeth de PNG.
+fn paeth(a: i32, b: i32, c: i32) -> i32 {
+    let p = a + b - c;
+    let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// La imagen a todo color con los píxeles `soft` redondeados: se guarda la diferencia con lo que PNG predice a
+/// partir de sus vecinos, en pasos de `q`. El error por canal no pasa de q/2 y no se acumula ni hace bandas, y el
+/// archivo baja mucho. Las letras y el panel (`soft` = false) quedan idénticos.
+fn near_lossless(img: &RgbaImage, soft: &[bool], q: i32) -> RgbaImage {
+    if q <= 1 {
+        return img.clone();
+    }
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let mut out = img.clone();
+    let px: &mut [u8] = &mut out;
+    for y in 0..h {
+        for x in 0..w {
+            if !soft[y * w + x] {
+                continue;
+            }
+            let i = (y * w + x) * 4;
+            // en lo liso (desenfoques, degradados) un paso grande haría escalones, y ahí apenas ocupa: paso fino
+            let src: &[u8] = img;
+            let step = |j: usize| (0..3).map(|c| (src[i + c] as i32 - src[j + c] as i32).abs()).max().unwrap_or(0);
+            let busy = (if x > 0 { step(i - 4) } else { 0 }).max(if y > 0 { step(i - w * 4) } else { 0 });
+            let q = if busy <= 3 { (q / 4).max(1) } else { q };
+            for c in 0..3 {
+                let a = if x > 0 { px[i - 4 + c] as i32 } else { 0 };
+                let b = if y > 0 { px[i - w * 4 + c] as i32 } else { 0 };
+                let d = if x > 0 && y > 0 { px[i - w * 4 - 4 + c] as i32 } else { 0 };
+                let pred = paeth(a, b, d);
+                let r = px[i + c] as i32 - pred;
+                let r = (r + r.signum() * q / 2) / q * q;
+                px[i + c] = (pred + r).clamp(0, 255) as u8;
+            }
+        }
+    }
     out
+}
+
+/// El PNG con la mejor calidad que cabe en `size` bytes.
+fn encode_fit(img: &RgbaImage, soft: &[bool], size: usize) -> Result<(Vec<u8>, i32), String> {
+    const STEPS: [i32; 13] = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 28, 40];
+    let (mut lo, mut hi) = (0, STEPS.len());
+    let mut best = None;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        match pad(encode_rgba(&near_lossless(img, soft, STEPS[mid]))?, size) {
+            Some(b) => {
+                best = Some((b, STEPS[mid]));
+                hi = mid;
+            }
+            None => lo = mid + 1,
+        }
+    }
+    match best {
+        Some(b) => Ok(b),
+        None => pad(encode_indexed(img)?, size).map(|b| (b, 0)).ok_or_else(|| tr!("the image is too detailed to fit", "la imagen tiene demasiado detalle para caber")),
+    }
 }
 
 fn encode_rgba(img: &RgbaImage) -> Result<Vec<u8>, String> {
@@ -355,9 +870,10 @@ fn encode_rgba(img: &RgbaImage) -> Result<Vec<u8>, String> {
         let mut e = png::Encoder::new(&mut out, img.width(), img.height());
         e.set_color(png::ColorType::Rgba);
         e.set_depth(png::BitDepth::Eight);
-        e.set_compression(png::Compression::Best);
+        e.set_compression(png::Compression::Default);
+        // siempre Paeth: es la predicción con la que redondea near_lossless
         e.set_filter(png::FilterType::Paeth);
-        e.set_adaptive_filter(png::AdaptiveFilterType::Adaptive);
+        e.set_adaptive_filter(png::AdaptiveFilterType::NonAdaptive);
         let mut w = e.write_header().map_err(|e| e.to_string())?;
         w.write_image_data(img.as_raw()).map_err(|e| e.to_string())?;
     }
@@ -421,24 +937,139 @@ fn pad(png_bytes: Vec<u8>, len: usize) -> Option<Vec<u8>> {
 }
 
 /// Escribe la imagen en los tres splash de `b` (una copia de AfterFXLib.dll, con los splash originales).
-/// `res`: sus recursos. `pal`: la paleta para el panel y el logo (None = se dejan como están).
-pub fn apply(b: &mut [u8], res: &[Resource], img: &DynamicImage, pal: Option<&Pal>, fade: bool, focus: Option<(f32, f32)>) -> Result<usize, String> {
-    let mut done = 0;
-    for name in NAMES {
-        let Some(r) = res.iter().find(|r| r.is("PNG", name)) else { continue };
-        let slot = &b[r.off..r.off + r.size];
-        png_size(slot).ok_or_else(|| tr!("{} isn't a PNG", "{} no es un PNG", name))?;
-        let orig = image::load_from_memory(slot).map_err(|e| format!("{name}: {e}"))?.to_rgba8();
-        let pic = compose(&orig, img, pal, fade, focus);
-        let full = encode_rgba(&pic)?;
-        let bytes = match pad(full, r.size) {
-            Some(x) => x,
-            None => pad(encode_indexed(&pic)?, r.size).ok_or_else(|| tr!("the image is too detailed to fit in {}", "la imagen tiene demasiado detalle para caber en {}", name))?,
-        };
-        b[r.off..r.off + r.size].copy_from_slice(&bytes);
-        done += 1;
+/// `res`: sus recursos. `pal`: la paleta para el panel y el logo.
+pub fn apply(b: &mut [u8], res: &[Resource], img: &DynamicImage, pal: &Pal, style: Style, focus: Option<(f32, f32)>) -> Result<usize, String> {
+    let slots: Vec<(&str, &Resource)> = NAMES.iter().filter_map(|n| Some((*n, res.iter().find(|r| r.is("PNG", n))?))).collect();
+    let src: &[u8] = b;
+    // los tres tamaños a la vez
+    let done: Vec<Result<Vec<u8>, String>> = std::thread::scope(|sc| {
+        let jobs: Vec<_> = slots
+            .iter()
+            .map(|(name, r)| {
+                sc.spawn(move || {
+                    let slot = &src[r.off..r.off + r.size];
+                    png_size(slot).ok_or_else(|| tr!("{} isn't a PNG", "{} no es un PNG", name))?;
+                    let orig = image::load_from_memory(slot).map_err(|e| format!("{name}: {e}"))?.to_rgba8();
+                    let (pic, soft) = compose(&orig, img, pal, style, focus);
+                    encode_fit(&pic, &soft, r.size).map(|x| x.0).map_err(|e| format!("{name}: {e}"))
+                })
+            })
+            .collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("splash".into()))).collect()
+    });
+    let mut n = 0;
+    for ((_, r), bytes) in slots.iter().zip(done) {
+        b[r.off..r.off + r.size].copy_from_slice(&bytes?);
+        n += 1;
     }
-    Ok(done)
+    Ok(n)
+}
+
+/// El splash de Adobe a 1.5× (para la vista previa), leído de una AfterFXLib.dll.
+pub fn original(lib: &[u8]) -> Option<RgbaImage> {
+    let res = crate::pe::Pe::parse(lib).ok()?.resources(lib);
+    let r = NAMES.iter().rev().skip(1).find_map(|n| res.iter().find(|r| r.is("PNG", n)))?;
+    Some(image::load_from_memory(&lib[r.off..r.off + r.size]).ok()?.to_rgba8())
+}
+
+/// Cómo quedará el splash, a `w` píxeles de ancho.
+pub fn preview(orig: &RgbaImage, img: Option<&DynamicImage>, pal: &Pal, style: Style, focus: Option<(f32, f32)>, w: u32) -> RgbaImage {
+    let h = (orig.height() as f32 * w as f32 / orig.width() as f32).round() as u32;
+    let small = image::imageops::resize(orig, w, h.max(1), FilterType::Triangle);
+    match img {
+        Some(i) => compose(&small, i, pal, style, focus).0,
+        None => small,
+    }
+}
+
+/// Solo la tarjeta, sin la sombra transparente que la rodea en 2025+ (para las miniaturas).
+pub fn card(img: &RgbaImage) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    let on = |x: u32, y: u32| img.get_pixel(x, y)[3] > 200;
+    let x0 = (0..w / 2).find(|&x| on(x, h / 2)).unwrap_or(0);
+    let x1 = (w / 2..w).rev().find(|&x| on(x, h / 2)).unwrap_or(w - 1);
+    let y0 = (0..h / 2).find(|&y| on(w / 2, y)).unwrap_or(0);
+    let y1 = (h / 2..h).rev().find(|&y| on(w / 2, y)).unwrap_or(h - 1);
+    image::imageops::crop_imm(img, x0, y0, x1 - x0 + 1, y1 - y0 + 1).to_image()
+}
+
+/// Fondos dibujados con la paleta, para quien no tiene una imagen a mano.
+pub const ARTS: [&str; 3] = ["aurora", "waves", "contour"];
+const ART: &str = "art:";
+
+/// La imagen elegida en la configuración: un fondo de AeTint ("art:aurora") o un archivo. None = la de Adobe.
+pub fn source(spec: Option<&str>, pal: &Pal) -> Option<Result<DynamicImage, String>> {
+    let spec = spec?;
+    if let Some(name) = spec.strip_prefix(ART) {
+        return ARTS.contains(&name).then(|| Ok(DynamicImage::ImageRgba8(generate(name, pal, 1200, 1000))));
+    }
+    let p = std::path::Path::new(spec);
+    p.is_file().then(|| load(p))
+}
+
+/// Gira el tono de un color (en OKLab) y ajusta su claridad.
+fn tint(c: Rgb, turn: f32, light: f32) -> Rgb {
+    let [l, a, b] = color::to_oklab(c);
+    let (sin, cos) = turn.to_radians().sin_cos();
+    color::from_oklab([(l * light).clamp(0.0, 1.0), a * cos - b * sin, a * sin + b * cos]).map(|v| v.clamp(0.0, 1.0))
+}
+
+pub fn generate(name: &str, pal: &Pal, w: u32, h: u32) -> RgbaImage {
+    let deep = color::mix(pal.panel, pal.base, 0.6);
+    let lerp = |a: Rgb, b: Rgb, t: f32| -> Rgb { [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t) };
+    let (warm, cold) = (tint(pal.accent, 48.0, 1.0), tint(pal.accent, -48.0, 0.95));
+    // ondulación suave del plano, para que nada quede como un círculo perfecto
+    let warp = |u: f32, v: f32| (u + 0.10 * (v * 4.1 + 0.6).sin() + 0.04 * (v * 9.3 + u * 3.0).sin(), v + 0.09 * (u * 3.7 + 1.9).sin() + 0.04 * (u * 8.1 - v * 4.0).cos());
+    let shade: Box<dyn Fn(f32, f32) -> Rgb> = match name {
+        // cortinas de luz
+        "aurora" => Box::new(move |u, v| {
+            let (p, q) = warp(u, v);
+            let blob = |cx: f32, cy: f32, rx: f32, ry: f32| (-(((p - cx) / rx).powi(2) + ((q - cy) / ry).powi(2))).exp();
+            let mut c = deep;
+            c = lerp(c, cold, 0.75 * blob(0.18, 0.86, 0.42, 0.34));
+            c = lerp(c, pal.accent, 0.92 * blob(0.62, 0.40, 0.34, 0.30));
+            c = lerp(c, warm, 0.80 * blob(0.98, 0.78, 0.36, 0.32));
+            c = lerp(c, tint(pal.accent, 12.0, 1.3), 0.45 * blob(0.70, 0.26, 0.16, 0.14));
+            lerp(c, deep, 0.55 * blob(0.40, 0.06, 0.40, 0.16))
+        }),
+        // capas de olas, de atrás (claras) hacia delante (oscuras)
+        "waves" => Box::new(move |u, v| {
+            let mut c = lerp(lerp(deep, pal.accent, 0.30), warm, 0.25 * (1.0 - v));
+            for k in 0..6 {
+                let f = k as f32;
+                let crest = 0.20 + 0.135 * f + (0.085 - 0.006 * f) * (u * (3.6 + 0.5 * f) + f * 1.7).sin() + 0.022 * (u * 9.0 + f * 2.3).sin();
+                let d = v - crest;
+                let body = lerp(lerp(pal.accent, cold, f / 6.0), deep, 0.18 + 0.15 * f);
+                // más luz en la cresta, y una sombra de la capa sobre la de detrás
+                let lit = lerp(body, tint(pal.accent, 10.0, 1.25), 0.38 * (-d.max(0.0) * 16.0).exp());
+                c = lerp(c, deep, 0.35 * (d.min(0.0) * 22.0).exp() * if d < 0.0 { 1.0 } else { 0.0 });
+                c = lerp(c, lit, (d * h as f32 + 0.5).clamp(0.0, 1.0));
+            }
+            c
+        }),
+        // curvas de nivel, como un mapa
+        _ => Box::new(move |u, v| {
+            let field = |u: f32, v: f32| {
+                let (p, q) = warp(u, v);
+                (p * 4.2 + 0.4).sin() * (q * 3.6 - 0.8).cos() + 0.55 * (p * 7.4 - q * 5.2 + 1.3).sin() + 0.25 * (q * 11.0 + p * 2.0).cos()
+            };
+            let f = field(u, v);
+            let e = 1.0 / w as f32;
+            let slope = (((field(u + e, v) - f) * w as f32).powi(2) + ((field(u, v + e) - f) * h as f32).powi(2)).sqrt().max(0.5);
+            let k = f * 7.0;
+            // distancia en píxeles a la curva más cercana; una de cada cuatro es más gruesa
+            let d = (k - k.round()).abs() / 7.0 / slope * w as f32;
+            let main = k.round() as i32 % 4 == 0;
+            let line = (if main { 1.9 } else { 1.1 } + 0.5 - d).clamp(0.0, 1.0) * if main { 0.95 } else { 0.50 };
+            let height = ((f + 1.6) / 3.2).clamp(0.0, 1.0);
+            lerp(lerp(deep, pal.accent, 0.04 + 0.26 * height), lerp(pal.accent, warm, 1.0 - height), line)
+        }),
+    };
+    RgbaImage::from_fn(w, h, |x, y| {
+        let c = shade((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+        let n = dither(x, y);
+        Rgba([0, 1, 2, 3].map(|i| if i == 3 { 255 } else { (c[i] * 255.0 + n).round().clamp(0.0, 255.0) as u8 }))
+    })
 }
 
 /// Carga la imagen elegida (PNG o JPG).
@@ -467,26 +1098,59 @@ mod tests {
     #[ignore]
     fn splash_render() {
         let lib = std::fs::read(std::env::var("AETINT_SPLASH_LIB").unwrap()).unwrap();
-        let img = load(std::path::Path::new(&std::env::var("AETINT_SPLASH_IMG").unwrap())).unwrap();
         let out = std::path::PathBuf::from(std::env::var("AETINT_SPLASH_OUT").unwrap());
         let res = crate::pe::Pe::parse(&lib).unwrap().resources(&lib);
         let pal = crate::remap::Palette {
             base: "#11111B".into(), panel: "#1E1E2E".into(), frame: "#313244".into(),
             raised: "#181825".into(), text: "#CDD6F4".into(), accent: "#7A80C2".into(),
         }.resolve().unwrap();
+        let img = source(Some(&std::env::var("AETINT_SPLASH_IMG").unwrap()), &pal).unwrap().unwrap();
         for name in NAMES {
             let Some(r) = res.iter().find(|r| r.is("PNG", name)) else { continue };
             let slot = &lib[r.off..r.off + r.size];
             let orig = image::load_from_memory(slot).unwrap().to_rgba8();
             orig.save(out.join(format!("{name}-orig.png"))).unwrap();
-            let pic = compose(&orig, &img, Some(&pal), std::env::var_os("AETINT_SPLASH_BOX").is_none(), None);
-            pic.save(out.join(format!("{name}-compose.png"))).unwrap();
-            let full = encode_rgba(&pic).unwrap();
-            let fits = full.len() <= r.size;
-            let bytes = if fits { full } else { encode_indexed(&pic).unwrap() };
-            std::fs::write(out.join(format!("{name}-final.png")), &bytes).unwrap();
-            println!("{name}: {}x{} slot {} full fits {fits} final {}", orig.width(), orig.height(), r.size, bytes.len());
+            for (style, id) in Style::ALL {
+                if std::env::var("AETINT_SPLASH_STYLE").is_ok_and(|v| v != id) {
+                    continue;
+                }
+                let t = std::time::Instant::now();
+                preview(&orig, Some(&img.thumbnail(1400, 1400)), &pal, style, None, 688);
+                let seen = t.elapsed();
+                let t = std::time::Instant::now();
+                let (pic, soft) = compose(&orig, &img, &pal, style, None);
+                let (bytes, q) = encode_fit(&pic, &soft, r.size).unwrap();
+                assert_eq!(bytes.len(), r.size);
+                let back = image::load_from_memory(&bytes).unwrap().to_rgba8();
+                // las letras y el panel, idénticos
+                assert!(q == 0 || pic.pixels().zip(back.pixels()).zip(&soft).all(|((a, b), s)| *s || a == b));
+                back.save(out.join(format!("{name}-{id}.png"))).unwrap();
+                println!("{name} {id}: {}x{} q {q} {:?}, preview {seen:?}", orig.width(), orig.height(), t.elapsed());
+            }
         }
+    }
+
+    /// El texto blanco de AE se lee en los diseños donde la imagen pasa por detrás, también con una imagen blanca.
+    #[test]
+    fn text_stays_readable() {
+        let pal = crate::remap::Palette::default().resolve().unwrap();
+        let (cw, tall) = (400.0, 0.667);
+        for shade in [255u8, 200, 120, 20] {
+            let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(600, 400, Rgba([shade, shade, shade, 255])));
+            let glass = painter(Style::Glass, &img, None, &pal, cw, tall).unwrap();
+            for x in [0.045, 0.07, 0.2, 0.41] {
+                let c = glass(x, 0.35).0.map(|v| v / 255.0);
+                let k = color::contrast(c, [1.0; 3]);
+                assert!(k > 4.5, "glass {shade} {x}: {k}");
+            }
+        }
+        // con una imagen oscura, el velo de siempre
+        let dark = RgbaImage::from_pixel(60, 40, Rgba([40, 42, 60, 255]));
+        assert_eq!(veil(&dark, (0.05, 0.42), to8(pal.panel), 0.50), 0.50);
+        // "full" enseña como mucho un cuarto de la imagen donde escribe AE
+        let t = 0.16 + 0.84 * smoother((0.415 - 0.30) / 0.42);
+        let c = over(to8(pal.panel), [255.0; 3], t).map(|v| v / 255.0);
+        assert!(color::contrast(c, [1.0; 3]) > 4.5, "full {t}");
     }
 
     #[test]

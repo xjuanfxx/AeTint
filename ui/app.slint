@@ -1227,8 +1227,10 @@ export component AppWindow inherits Window {
     in-out property <bool> autostart;
     in-out property <bool> watcher;
     in-out property <bool> sounds: true;
-    in-out property <bool> splash-frame: false;
-    callback set-splash-frame(bool);
+    in property <int> splash-style;
+    callback set-splash-style(int);
+    callback use-splash(string);
+    callback open-splash();
     callback toggle-sounds(bool);
 
     callback toggle-target(string, bool);
@@ -1279,7 +1281,20 @@ export component AppWindow inherits Window {
     callback import-theme();
     callback export-theme(int);
     // pantalla de inicio propia ("" = la de Adobe)
-    in property <string> splash-name;
+    // "" = el de Adobe, "image" = imagen propia, "art:…" = fondo de AeTint
+    in property <string> splash-kind;
+    in property <bool> splash-has-file;
+    // dibujados en otro hilo: el splash como quedará y las miniaturas de los fondos
+    in property <image> splash-view;
+    in property <[image]> splash-arts;
+    // una miniatura por diseño, con la imagen elegida
+    in property <[image]> splash-looks;
+    in property <bool> splash-duo;
+    callback set-splash-duo(bool);
+    out property <float> splash-w;
+    // el enfoque que pondría AeTint
+    in property <float> splash-afx: 0.5;
+    in property <float> splash-afy: 0.5;
     in property <image> splash-thumb;
     // encuadre: proporción de la imagen, punto de enfoque (0..1) y si lo elige AeTint
     in property <float> splash-aspect: 1.6;
@@ -1556,8 +1571,100 @@ export component AppWindow inherits Window {
                     min-height: 250px;
                     menus: root.menus;
                     toggle-menus => { root.toggle-menus(!root.menus); }
+                    // pestaña SPLASH: el splash como quedará en After Effects, sobre la vista previa
+                    if root.lib-tab == 2: Rectangle {
+                        property <length> card-w: min(self.width - 48px, (self.height - (root.splash-kind == "" ? 76px : 116px)) * 1.485);
+                        // al abrir la pestaña o cambiar el tamaño de la ventana
+                        init => {
+                            root.splash-w = self.card-w / 1px;
+                            root.open-splash();
+                        }
+                        changed card-w => {
+                            root.splash-w = self.card-w / 1px;
+                            root.open-splash();
+                        }
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        border-radius: 11px;
+                        background: Ui.p.base;
+                        TouchArea { }
+                        splash-img := Image {
+                            x: (parent.width - self.width) / 2;
+                            y: max(12px, (parent.height - self.height - (root.splash-kind == "" ? 44px : 86px)) / 2);
+                            width: parent.card-w;
+                            height: parent.card-w / 1.485;
+                            source: root.splash-view;
+                            image-fit: contain;
+                        }
+                        // los diseños, con la imagen elegida
+                        if root.splash-kind != "": looks := Rectangle {
+                            x: 24px;
+                            y: parent.height - self.height - 12px;
+                            width: parent.width - 48px;
+                            height: 64px;
+                            lf := Flickable {
+                                height: 64px;
+                                content-width: 12 * 100px - 8px;
+                                TouchArea {
+                                    x: 0;
+                                    y: 0;
+                                    width: max(lf.width, lf.content-width);
+                                    height: 64px;
+                                    scroll-event(e) => {
+                                        lf-arrows.nudge((e.delta-y + e.delta-x) * 1.5);
+                                        return accept;
+                                    }
+                                    for name[k] in [
+                                        Ui.t("Fade", "Fundido"), Ui.t("Frame", "Recuadro"), Ui.t("Full", "Completo"), Ui.t("Slant", "Diagonal"),
+                                        Ui.t("Curve", "Curva"), Ui.t("Liquid glass", "Cristal líquido"), Ui.t("Echo", "Eco"), Ui.t("Slats", "Persianas"),
+                                        Ui.t("Pixels", "Píxeles"), Ui.t("Halftone", "Semitono"), Ui.t("Photos", "Fotos"), Ui.t("Neon", "Neón"),
+                                    ]: look := Rectangle {
+                                        property <bool> on: root.splash-style == k;
+                                        x: k * 100px;
+                                        width: 92px;
+                                        height: 64px;
+                                        border-radius: 8px;
+                                        background: Ui.p.panel;
+                                        clip: true;
+                                        Image { width: parent.width; height: parent.height; source: root.splash-looks[k]; image-fit: fill; }
+                                        Rectangle {
+                                            y: parent.height - 18px;
+                                            height: 18px;
+                                            border-bottom-left-radius: 8px;
+                                            border-bottom-right-radius: 8px;
+                                            background: Ui.p.base.with-alpha(0.78);
+                                            Text { text: name; color: look.on ? Ui.p.text : Ui.p.text.mix(Ui.p.muted, 0.5); font-size: 10px; font-weight: look.on ? 600 : 500; }
+                                        }
+                                        Rectangle {
+                                            border-radius: 8px;
+                                            border-width: look.on ? 2px : 1px;
+                                            border-color: look.on ? Ui.p.accent : (lk-ta.has-hover ? Ui.p.muted : Ui.p.frame);
+                                        }
+                                        lk-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.set-splash-style(k); }
+                                        }
+                                    }
+                                }
+                            }
+                            lf-arrows := RowArrows {
+                                pos <=> lf.content-x;
+                                content: lf.content-width;
+                            }
+                        }
+                        if root.splash-kind == "": Text {
+                            y: splash-img.y + splash-img.height + 14px;
+                            height: 26px;
+                            vertical-alignment: center;
+                            text: Ui.t("Adobe's splash. Pick your image or a background below to change it.", "El splash de Adobe. Elige tu imagen o un fondo abajo para cambiarlo.");
+                            color: Ui.p.muted;
+                            font-size: 11.5px;
+                        }
+                    }
                     // la paleta clara solo existe donde AE trae el brillo Light (2025 en adelante)
-                    if root.edit-light: Rectangle {
+                    if root.edit-light && root.lib-tab != 2: Rectangle {
                         x: parent.width - self.width - 14px;
                         y: parent.height - self.height - 14px;
                         width: light-note.preferred-width + 20px;
@@ -1659,11 +1766,11 @@ export component AppWindow inherits Window {
                         spacing: 8px;
                         // la de Adobe
                         Rectangle {
-                            width: 128px;
+                            width: 108px;
                             border-radius: 8px;
                             background: sa-ta.has-hover ? Ui.p.raised : Ui.p.base;
-                            border-width: root.splash-name == "" ? 2px : 1px;
-                            border-color: root.splash-name == "" ? Ui.p.accent : Ui.p.frame;
+                            border-width: root.splash-kind == "" ? 2px : 1px;
+                            border-color: root.splash-kind == "" ? Ui.p.accent : Ui.p.frame;
                             VerticalLayout {
                                 padding: 10px;
                                 spacing: 4px;
@@ -1677,8 +1784,8 @@ export component AppWindow inherits Window {
                             }
                         }
                         // imagen propia: entera, con el punto de enfoque (clic o arrastre para moverlo)
-                        if root.splash-name == "": Rectangle {
-                            width: 128px;
+                        if !root.splash-has-file: Rectangle {
+                            width: 108px;
                             border-radius: 8px;
                             background: su-ta.has-hover ? Ui.p.raised : Ui.p.base;
                             border-width: 1px;
@@ -1695,15 +1802,16 @@ export component AppWindow inherits Window {
                                 clicked => { root.choose-splash(); }
                             }
                         }
-                        if root.splash-name != "": Rectangle {
-                            width: max(72px, min(200px, 64px * root.splash-aspect));
+                        if root.splash-has-file: mine := Rectangle {
+                            property <bool> on: root.splash-kind == "image";
+                            width: max(72px, min(114px, 64px * root.splash-aspect));
                             border-radius: 8px;
                             clip: true;
                             Image { width: parent.width; height: parent.height; source: root.splash-thumb; image-fit: fill; }
                             // punto de enfoque
-                            Rectangle {
-                                x: parent.width * root.splash-fx - 7px;
-                                y: parent.height * root.splash-fy - 7px;
+                            if mine.on: Rectangle {
+                                x: parent.width * (root.splash-auto ? root.splash-afx : root.splash-fx) - 7px;
+                                y: parent.height * (root.splash-auto ? root.splash-afy : root.splash-fy) - 7px;
                                 width: 14px;
                                 height: 14px;
                                 border-radius: 7px;
@@ -1715,27 +1823,29 @@ export component AppWindow inherits Window {
                             }
                             Rectangle {
                                 border-radius: 8px;
-                                border-width: 2px;
-                                border-color: Ui.p.accent;
+                                border-width: mine.on ? 2px : 1px;
+                                border-color: mine.on ? Ui.p.accent : Ui.p.frame;
                             }
                             TouchArea {
-                                mouse-cursor: crosshair;
+                                mouse-cursor: mine.on ? crosshair : pointer;
                                 pointer-event(e) => {
-                                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left && !mine.on) {
+                                        root.use-splash("image");
+                                    } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                                         root.set-splash-focus(self.mouse-x / self.width, self.mouse-y / self.height);
                                     }
                                 }
                                 moved => {
-                                    if (self.pressed) {
+                                    if (self.pressed && mine.on) {
                                         root.set-splash-focus(max(0, min(1, self.mouse-x / self.width)), max(0, min(1, self.mouse-y / self.height)));
                                     }
                                 }
                             }
                         }
-                        if root.splash-name != "": VerticalLayout {
+                        if root.splash-has-file: VerticalLayout {
                             alignment: center;
                             spacing: 6px;
-                            Text { text: Ui.t("Click the image to choose what shows", "Haz clic en la imagen para elegir qué se ve"); color: Ui.p.muted; font-size: 10.5px; width: 150px; wrap: word-wrap; }
+                            Text { text: Ui.t("Click the image to choose what shows", "Haz clic en tu imagen para elegir qué se ve"); color: Ui.p.muted; font-size: 10.5px; width: 228px; wrap: word-wrap; }
                             HorizontalLayout {
                                 spacing: 6px;
                                 alignment: start;
@@ -1765,21 +1875,50 @@ export component AppWindow inherits Window {
                                         clicked => { root.auto-splash-focus(); }
                                     }
                                 }
+                                // la imagen en dos tintas, con la paleta
+                                Rectangle {
+                                    width: duo-lbl.preferred-width + 20px;
+                                    height: 24px;
+                                    border-radius: 6px;
+                                    background: root.splash-duo ? Ui.p.accent.with-alpha(0.18) : (duo-ta.has-hover ? Ui.p.raised : transparent);
+                                    border-width: 1px;
+                                    border-color: root.splash-duo ? Ui.p.accent : Ui.p.frame;
+                                    duo-lbl := Text { text: Ui.t("DUOTONE", "DUOTONO"); color: root.splash-duo ? Ui.p.text : Ui.p.muted; font-family: "Archivo Expanded"; font-size: 10px; font-weight: 800; letter-spacing: 1px; }
+                                    duo-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-splash-duo(!root.splash-duo); }
+                                    }
+                                }
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
-                        // cómo se coloca la imagen: fundida con el panel o en un recuadro
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 6px;
-                            Text { text: Ui.t("How the image sits", "Cómo va la imagen"); color: Ui.p.muted; font-size: 10.5px; horizontal-alignment: right; }
-                            HorizontalLayout {
-                                alignment: end;
-                                Seg {
-                                    items: [Ui.t("FADE", "FUNDIDO"), Ui.t("FRAME", "RECUADRO")];
-                                    current: root.splash-frame ? 1 : 0;
-                                    picked(k) => { root.set-splash-frame(k == 1); }
-                                }
+                        // fondos dibujados con la paleta
+                        for art[k] in [
+                            { id: "art:aurora", name: Ui.t("Aurora", "Aurora") },
+                            { id: "art:waves", name: Ui.t("Waves", "Olas") },
+                            { id: "art:contour", name: Ui.t("Contour", "Relieve") },
+                        ]: tile := Rectangle {
+                            property <bool> on: root.splash-kind == art.id;
+                            width: 92px;
+                            border-radius: 8px;
+                            clip: true;
+                            Image { width: parent.width; height: parent.height; source: root.splash-arts[k]; image-fit: fill; }
+                            Rectangle {
+                                y: parent.height - 20px;
+                                height: 20px;
+                                background: Ui.p.base.with-alpha(0.72);
+                                border-bottom-left-radius: 8px;
+                                border-bottom-right-radius: 8px;
+                                Text { text: art.name; color: Ui.p.text; font-size: 10.5px; }
+                            }
+                            Rectangle {
+                                border-radius: 8px;
+                                border-width: tile.on ? 2px : 1px;
+                                border-color: tile.on ? Ui.p.accent : (aa-ta.has-hover ? Ui.p.muted : Ui.p.frame);
+                            }
+                            aa-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.use-splash(art.id); }
                             }
                         }
                     }

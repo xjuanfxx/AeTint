@@ -366,29 +366,172 @@ fn register_theme_files() {
     });
 }
 
-/// Miniatura de la imagen del splash para el botón.
-/// Estado del splash en la interfaz: nombre, miniatura entera (sin recortar, para elegir el encuadre), su
-/// proporción y el punto de enfoque (el elegido o el que pondría AeTint).
-fn splash_ui(ui: &AppWindow, cfg: &Config) {
-    ui.set_splash_name(splash_label(cfg).into());
-    let img = cfg.splash.as_deref().and_then(|p| splash::load(std::path::Path::new(p)).ok());
-    let Some(img) = img else {
-        ui.set_splash_thumb(slint::Image::default());
-        return;
-    };
-    let t = img.thumbnail(480, 240).to_rgba8();
-    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(t.as_raw(), t.width(), t.height());
-    ui.set_splash_thumb(slint::Image::from_rgba8(buf));
-    ui.set_splash_aspect(img.width() as f32 / img.height().max(1) as f32);
-    // el automático, para la proporción típica del hueco de la imagen (más o menos cuadrado)
-    let (fx, fy) = cfg.splash_focus.unwrap_or_else(|| splash::auto_focus(&img, 1.0));
-    ui.set_splash_fx(fx);
-    ui.set_splash_fy(fy);
-    ui.set_splash_auto(cfg.splash_focus.is_none());
+/// Lo que hay que dibujar en la pestaña SPLASH.
+struct SplashJob {
+    cfg: Config,
+    /// ancho de la vista previa y tamaño de las miniaturas de los fondos, en píxeles
+    w: u32,
+    tile: (u32, u32),
+    targets: Vec<Target>,
 }
 
-fn splash_label(cfg: &Config) -> String {
-    cfg.splash.as_deref().filter(|p| std::path::Path::new(p).is_file()).map(|_| i18n::t("Your image", "Tu imagen").to_string()).unwrap_or_default()
+thread_local! {
+    /// El hilo que dibuja el splash (se crea la primera vez que se abre la pestaña): leer la imagen, pintar los
+    /// fondos y componer tarda décimas de segundo, y en el hilo de la ventana cada clic se notaba.
+    static SPLASH: RefCell<Option<std::sync::mpsc::Sender<SplashJob>>> = const { RefCell::new(None) };
+}
+
+type Pixels = slint::SharedPixelBuffer<slint::Rgba8Pixel>;
+
+fn to_pixels(i: &image::RgbaImage) -> Pixels {
+    Pixels::clone_from_slice(i.as_raw(), i.width(), i.height())
+}
+
+/// Pide que se vuelva a dibujar la pestaña SPLASH (si está abierta).
+fn splash_refresh(ui: &AppWindow, app: &App) {
+    let (w, scale) = (ui.get_splash_w(), ui.global::<Ui>().get_scale().max(0.5));
+    if ui.get_lib_tab() != 2 || w < 50.0 {
+        return;
+    }
+    let job = SplashJob { cfg: app.cfg.clone(), w: ((w * scale).round() as u32).clamp(200, 1600), tile: ((92.0 * scale) as u32, (64.0 * scale) as u32), targets: app.targets.clone() };
+    SPLASH.with(|s| {
+        let mut s = s.borrow_mut();
+        let _ = s.get_or_insert_with(|| splash_worker(ui.as_weak())).send(job);
+    });
+}
+
+fn splash_worker(weak: slint::Weak<AppWindow>) -> std::sync::mpsc::Sender<SplashJob> {
+    let (tx, rx) = std::sync::mpsc::channel::<SplashJob>();
+    std::thread::spawn(move || {
+        // lo que no cambia entre un clic y otro se guarda
+        let mut base: Option<image::RgbaImage> = None;
+        let mut photo: Option<(String, Option<std::time::SystemTime>, image::DynamicImage)> = None;
+        let mut art: Option<(String, image::DynamicImage)> = None;
+        let mut tiles = String::new();
+        let mut duo: Option<(String, image::DynamicImage)> = None;
+        let mut looks = String::new();
+        while let Ok(mut job) = rx.recv() {
+            // si se acumulan (arrastrando un color o el encuadre), solo cuenta el último
+            while let Ok(next) = rx.try_recv() {
+                job = next;
+            }
+            let Ok(pal) = job.cfg.palette.resolve() else { continue };
+            let colours = serde_json::to_string(&job.cfg.palette).unwrap_or_default();
+            if base.is_none() {
+                base = job.targets.iter().rev().find_map(install::splash_original);
+            }
+            // la imagen propia, reducida: también hace falta su miniatura cuando está elegido otro fondo
+            if let Some(f) = &job.cfg.splash_file {
+                let time = std::fs::metadata(f).and_then(|m| m.modified()).ok();
+                if photo.as_ref().is_none_or(|p| p.0 != *f || p.1 != time) {
+                    photo = splash::load(std::path::Path::new(f)).ok().map(|i| (f.clone(), time, if i.width().max(i.height()) > 1400 { i.thumbnail(1400, 1400) } else { i }));
+                    let shown = photo.as_ref().map(|p| {
+                        let mut t = p.2.thumbnail(480, 240).to_rgba8();
+                        let r = t.height() as f32 / 8.0;
+                        splash::round_corners(&mut t, r);
+                        (to_pixels(&t), p.2.width() as f32 / p.2.height().max(1) as f32, splash::auto_focus(&p.2, 1.0))
+                    });
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        ui.set_splash_has_file(shown.is_some());
+                        if let Some((px, aspect, (fx, fy))) = shown {
+                            ui.set_splash_thumb(slint::Image::from_rgba8(px));
+                            ui.set_splash_aspect(aspect);
+                            ui.set_splash_afx(fx);
+                            ui.set_splash_afy(fy);
+                        }
+                    });
+                }
+            }
+            if let Some(base) = &base {
+                let spec = job.cfg.splash.clone().unwrap_or_default();
+                let img = if spec.starts_with("art:") {
+                    let key = format!("{spec}{colours}");
+                    if art.as_ref().is_none_or(|a| a.0 != key) {
+                        art = splash::source(Some(&spec), &pal).and_then(|r| r.ok()).map(|i| (key, i));
+                    }
+                    art.as_ref().map(|a| &a.1)
+                } else {
+                    photo.as_ref().filter(|p| p.0 == spec).map(|p| &p.2)
+                };
+                // en dos tintas, si se pidió
+                let photo_id = photo.as_ref().map(|p| format!("{}{:?}", p.0, p.1)).unwrap_or_default();
+                let pic = format!("{spec}{photo_id}{colours}");
+                let img = match img {
+                    Some(i) if job.cfg.splash_duo => {
+                        if duo.as_ref().is_none_or(|d| d.0 != pic) {
+                            duo = Some((pic.clone(), splash::duotone(i, &pal)));
+                        }
+                        duo.as_ref().map(|d| &d.1)
+                    }
+                    i => i,
+                };
+                let px = to_pixels(&splash::preview(base, img, &pal, job.cfg.style(), job.cfg.splash_focus, job.w));
+                let _ = weak.upgrade_in_event_loop(move |ui| ui.set_splash_view(slint::Image::from_rgba8(px)));
+                // miniatura de cada diseño con esta misma imagen
+                let key = format!("{pic}{}{:?}{:?}", job.cfg.splash_duo, job.cfg.splash_focus, job.tile);
+                if let (Some(img), true) = (img, looks != key) {
+                    looks = key;
+                    let small = img.thumbnail(520, 520);
+                    let (w, h) = (job.tile.0.max(8), job.tile.1.max(8));
+                    // en paralelo: así un clic que llegue mientras tanto no espera
+                    let (small, pal, focus) = (&small, &pal, job.cfg.splash_focus);
+                    let made: Vec<Pixels> = std::thread::scope(|sc| {
+                        let jobs: Vec<_> = splash::Style::ALL
+                            .iter()
+                            .map(|(style, _)| {
+                                sc.spawn(move || {
+                                    let big = splash::preview(base, Some(small), pal, *style, focus, w * 3);
+                                    let mut i = image::imageops::resize(&splash::card(&big), w, h, image::imageops::FilterType::Triangle);
+                                    splash::round_corners(&mut i, h as f32 / 8.0);
+                                    to_pixels(&i)
+                                })
+                            })
+                            .collect();
+                        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Pixels::new(w, h))).collect()
+                    });
+                    let _ = weak.upgrade_in_event_loop(move |ui| ui.set_splash_looks(ModelRc::new(VecModel::from(made.into_iter().map(slint::Image::from_rgba8).collect::<Vec<_>>()))));
+                }
+            }
+            // las miniaturas de los fondos, al final y solo si cambió la paleta
+            let key = format!("{colours}{:?}", job.tile);
+            if tiles != key {
+                tiles = key;
+                let (w, h) = (job.tile.0.max(8), job.tile.1.max(8));
+                let made: Vec<Pixels> = splash::ARTS
+                    .iter()
+                    .map(|id| {
+                        // se dibuja más grande y se reduce, para que se parezca al fondo de verdad
+                        let mut i = image::imageops::resize(&splash::generate(id, &pal, w * 3, h * 3), w, h, image::imageops::FilterType::Triangle);
+                        splash::round_corners(&mut i, h as f32 / 8.0);
+                        to_pixels(&i)
+                    })
+                    .collect();
+                let _ = weak.upgrade_in_event_loop(move |ui| ui.set_splash_arts(ModelRc::new(VecModel::from(made.into_iter().map(slint::Image::from_rgba8).collect::<Vec<_>>()))));
+            }
+        }
+    });
+    tx
+}
+
+/// Estado del splash en la interfaz: qué hay elegido, el diseño y el punto de enfoque. La imagen y la vista previa
+/// llegan después, del hilo que las dibuja.
+fn splash_ui(ui: &AppWindow, app: &App) {
+    let cfg = &app.cfg;
+    let kind = match cfg.splash.as_deref() {
+        Some(p) if p.starts_with("art:") => p.to_string(),
+        Some(p) if std::path::Path::new(p).is_file() => "image".into(),
+        _ => String::new(),
+    };
+    ui.set_splash_kind(kind.into());
+    ui.set_splash_style(cfg.style().index() as i32);
+    ui.set_splash_has_file(cfg.splash_file.as_deref().is_some_and(|p| std::path::Path::new(p).is_file()));
+    if let Some((fx, fy)) = cfg.splash_focus {
+        ui.set_splash_fx(fx);
+        ui.set_splash_fy(fy);
+    }
+    ui.set_splash_auto(cfg.splash_focus.is_none());
+    ui.set_splash_duo(cfg.splash_duo);
+    splash_refresh(ui, app);
 }
 
 fn theme_items(themes: &[SavedTheme], light: bool) -> ModelRc<PresetItem> {
@@ -530,6 +673,7 @@ fn refresh(ui: &AppWindow, app: &App) {
         .collect();
     ui.set_targets(ModelRc::new(VecModel::from(ts)));
     status_action(ui, app);
+    splash_refresh(ui, app);
 }
 
 /// Estado de cada instalación (en segundo plano: hay que leer ~80 MB por versión).
@@ -1025,13 +1169,50 @@ fn main() -> Result<(), slint::PlatformError> {
             changed();
         }
     });
-    ui.on_set_splash_frame({
+    ui.on_set_splash_style({
+        let (app, weak) = (app.clone(), ui.as_weak());
+        move |k| {
+            let mut a = app.borrow_mut();
+            a.cfg.splash_style = splash::Style::ALL.get(k as usize).map(|s| s.1.to_string());
+            install::save_config(&a.cfg);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_splash_style(k);
+                splash_refresh(&ui, &a);
+            }
+        }
+    });
+    ui.on_set_splash_duo({
         let (app, weak) = (app.clone(), ui.as_weak());
         move |on| {
-            app.borrow_mut().cfg.splash_frame = on;
-            install::save_config(&app.borrow().cfg);
+            let mut a = app.borrow_mut();
+            a.cfg.splash_duo = on;
+            install::save_config(&a.cfg);
             if let Some(ui) = weak.upgrade() {
-                ui.set_splash_frame(on);
+                ui.set_splash_duo(on);
+                splash_refresh(&ui, &a);
+            }
+        }
+    });
+    // un fondo de AeTint, o de vuelta a la imagen propia
+    ui.on_use_splash({
+        let (app, weak) = (app.clone(), ui.as_weak());
+        move |id| {
+            let mut a = app.borrow_mut();
+            a.cfg.splash = if id == "image" { a.cfg.splash_file.clone() } else { Some(id.to_string()) };
+            install::save_config(&a.cfg);
+            if let Some(ui) = weak.upgrade() {
+                splash_ui(&ui, &a);
+                ui.set_status(t("Splash set. Press Apply theme to put it in After Effects.", "Splash elegido. Pulsa Aplicar tema para ponerlo en After Effects.").into());
+                ui.set_status_error(false);
+                ui.set_status_ok(true);
+            }
+        }
+    });
+    ui.on_open_splash({
+        let (app, weak) = (app.clone(), ui.as_weak());
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                splash_refresh(&ui, &app.borrow());
             }
         }
     });
@@ -1379,11 +1560,12 @@ fn main() -> Result<(), slint::PlatformError> {
             match install::store_splash(&p) {
                 Ok(stored) => {
                     let mut a = app.borrow_mut();
-                    a.cfg.splash = Some(stored);
+                    a.cfg.splash = Some(stored.clone());
+                    a.cfg.splash_file = Some(stored);
                     // imagen nueva: el encuadre vuelve a ser automático
                     a.cfg.splash_focus = None;
                     install::save_config(&a.cfg);
-                    splash_ui(&ui, &a.cfg);
+                    splash_ui(&ui, &a);
                     ui.set_status(t("Splash image set. Press Apply theme to put it in After Effects.", "Imagen de inicio elegida. Pulsa Aplicar tema para ponerla en After Effects.").into());
                     ui.set_status_error(false);
                     ui.set_status_ok(true);
@@ -1403,7 +1585,7 @@ fn main() -> Result<(), slint::PlatformError> {
             a.cfg.splash = None;
             install::save_config(&a.cfg);
             if let Some(ui) = weak.upgrade() {
-                ui.set_splash_name("".into());
+                splash_ui(&ui, &a);
                 ui.set_status(t("Adobe's splash again. Press Apply theme to put it back.", "Vuelve el splash de Adobe. Pulsa Aplicar tema para devolverlo.").into());
                 ui.set_status_error(false);
                 ui.set_status_ok(false);
@@ -1420,6 +1602,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_splash_fx(x.clamp(0.0, 1.0));
                 ui.set_splash_fy(y.clamp(0.0, 1.0));
                 ui.set_splash_auto(false);
+                splash_refresh(&ui, &a);
             }
         }
     });
@@ -1430,7 +1613,7 @@ fn main() -> Result<(), slint::PlatformError> {
             a.cfg.splash_focus = None;
             install::save_config(&a.cfg);
             if let Some(ui) = weak.upgrade() {
-                splash_ui(&ui, &a.cfg);
+                splash_ui(&ui, &a);
             }
         }
     });
@@ -1458,14 +1641,13 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     ui.set_watcher(app.borrow().cfg.watcher);
     ui.set_autostart(menus::autostart_enabled());
-    splash_ui(&ui, &app.borrow().cfg);
+    splash_ui(&ui, &app.borrow());
     register_theme_files();
     // doble clic en un .aetint: AeTint se abre con ese archivo
     if let Some(p) = std::env::args().skip(1).find(|a| a.to_lowercase().ends_with(".aetint")) {
         import_file(&ui, &app, &*changed, std::path::Path::new(&p));
     }
     ui.set_sounds(app.borrow().cfg.sounds);
-    ui.set_splash_frame(app.borrow().cfg.splash_frame);
     if app.borrow().cfg.menus {
         let _ = menus::write_colors(&app.borrow().cfg.palette, &app.borrow().cfg.light, menus_on(&app.borrow().cfg));
         if app.borrow().cfg.watcher {

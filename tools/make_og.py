@@ -36,7 +36,9 @@ img += (np.random.default_rng(1).random((H, W, 1)) - 0.5) * 2.0
 base = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8), 'RGB').convert('RGBA')
 
 # ── captura de la app en un marco de vidrio, en perspectiva y saliendo por la derecha
-shot = Image.open(os.path.join(DOCS, 'app-dark.png')).convert('RGBA')
+shot = Image.open(os.path.join(DOCS, 'app-splash.png')).convert('RGBA')
+# sin el número de versión, para que la tarjeta no envejezca con cada release
+shot.paste(shot.crop((180, 16, 230, 38)), (127, 16))
 fw = 900 * S
 fh = int(fw * shot.height / shot.width)
 pad = 10 * S
@@ -156,7 +158,7 @@ d = ImageDraw.Draw(base)
 
 # texto
 by = gy + lh + 30 * S
-for i, ln in enumerate(['Panels, timeline, Home screen, menus and', 'title bar, recoloured from one palette.']):
+for i, ln in enumerate(['Panels, timeline, menus, title bar and', 'splash screen, recoloured from one palette.']):
     d.text((X, by + i * 32 * S), ln, font=f_body, fill=sub)
 
 # datos al pie

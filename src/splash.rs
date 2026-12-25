@@ -440,7 +440,9 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
     let flat = to8(pal.panel);
     let deep = to8(pal.base);
     let accent = to8(pal.accent);
-    let warm = to8(tint(pal.accent, 55.0, 1.08));
+    // el segundo color es el propio acento, hacia el panel o hacia el texto: un tono girado desentonaba con el tema
+    let dim = to8(color::mix(pal.accent, pal.panel, 0.48));
+    let glow = to8(color::mix(pal.accent, pal.text, 0.60));
     let white = [255.0; 3];
     let cov = move |d: f32| (0.5 - d * cw).clamp(0.0, 1.0);
     // la imagen recortada para un hueco de esas medidas
@@ -512,7 +514,7 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
                     let a = cov(d);
                     if a > 0.0 {
                         let p = sample(&art, ((x - ck.0) / s + half.0) * cw, ((y - ck.1) / s + half.1) * cw);
-                        let ghost = [0, 1, 2].map(|i| p[i] * 0.45 + [accent, warm][k % 2][i] * 0.42);
+                        let ghost = [0, 1, 2].map(|i| p[i] * 0.45 + accent[i] * 0.42);
                         let p = if k == 0 { p } else { over(ghost, flat, 0.17 * f) };
                         // filo claro
                         let p = over(p, white, if k == 0 { 0.0 } else { 0.35 * (-(-d).max(0.0) * cw / 1.1).exp() * (1.0 - 0.18 * f) });
@@ -546,7 +548,7 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
                     let d = ((left - x) / n).max((x - left - 0.106) / n).max(bottom + 0.008 - y).max(y - bottom - 0.013);
                     let a = cov(d);
                     if a > 0.0 {
-                        col = over(col, if k % 2 == 0 { accent } else { warm }, a);
+                        col = over(col, if k % 2 == 0 { accent } else { dim }, a);
                     }
                 }
                 (col, t)
@@ -562,7 +564,7 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
                 if r < reach || reach >= 1.0 {
                     (sample(&art, x * cw, y * cw), 1.0)
                 } else if reach > 0.0 && r < reach + 0.085 {
-                    (if cell(j, i) < 0.62 { accent } else { warm }, 0.0)
+                    (if cell(j, i) < 0.62 { accent } else { dim }, 0.0)
                 } else {
                     (flat, 0.0)
                 }
@@ -590,7 +592,7 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
             let paper = to8(color::mix(pal.text, [1.0; 3], 0.55));
             Box::new(move |x, y| {
                 let (mut col, mut t) = (flat, 0.0f32);
-                for (k, (deg, dx, dy, tone)) in [(9.0f32, 0.022f32, 0.016f32, accent), (-6.5, -0.004, 0.006, warm), (2.0, 0.0, 0.0, paper)].into_iter().enumerate() {
+                for (k, (deg, dx, dy, tone)) in [(9.0f32, 0.022f32, 0.016f32, accent), (-6.5, -0.004, 0.006, dim), (2.0, 0.0, 0.0, paper)].into_iter().enumerate() {
                     let (sin, cos) = deg.to_radians().sin_cos();
                     let (px, py) = (x - 0.708 - dx, y - mid - dy);
                     let (rx, ry) = (px * cos - py * sin, px * sin + py * cos);
@@ -623,7 +625,7 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
                 let mut col = over(flat, deep, 0.75 * near);
                 col = over(col, sample(&art, (x - c.0 + half.0) * cw, (y - c.1 + half.1) * cw), cov(d));
                 // cada tubo: halo ancho, halo corto y el núcleo casi blanco
-                for (d, tone, wide, k) in [(d2, warm, 0.0016, 0.55f32), (d, accent, 0.0036, 1.0)] {
+                for (d, tone, wide, k) in [(d2, glow, 0.0016, 0.40f32), (d, accent, 0.0036, 1.0)] {
                     let far = (d.abs() - wide).max(0.0);
                     let halo = (0.50 * (-far / 0.030).exp() + 0.75 * (-far / 0.008).exp()) * k * near;
                     let core = cov(d.abs() - wide);

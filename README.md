@@ -117,10 +117,10 @@ One image, twelve ways to show it. The panel and the logo follow your palette in
 | After Effects 2026 | ✅ tested (26.5) | ✅ tested | ✅ tested |
 | After Effects 2025 | ✅ tested (25.6) | ✅ tested | ✅ tested |
 | After Effects 2024 | ✅ tested (24.6) | ✅ tested | ✅ tested |
-| After Effects 2023 | 🟡 files checked (23.6) | ➖ | ✅ |
+| After Effects 2023 | ✅ tested (23.6) | ➖ | ✅ tested |
 | After Effects 2022 | 🟡 files checked (22.6) | ➖ | ✅ |
 | After Effects 2021 | 🟡 files checked (18.4) | ➖ | ✅ |
-| After Effects 2020 | 🟡 files checked (17.7) | ➖ | ✅ |
+| After Effects 2020 | ✅ tested (17.7) | ➖ | ✅ tested |
 | 2019 and earlier | ❔ | ➖ | ✅ |
 
 *Files checked* means AeTint reads and themes that version's `dvaui.dll` and `AfterFXLib.dll` correctly, but it hasn't been tried inside a running copy yet.
@@ -271,7 +271,7 @@ Press **Restore** in AeTint, or uninstall it from **Settings → Apps** with *Re
 
 - [ ] **Premiere Pro and Media Encoder** — they share `dvaui.dll` and Win32 menus with After Effects.
 - [ ] **Theme import from editors** — turn a VS Code or terminal colour scheme into an AeTint theme.
-- [ ] **Verify every version in a running copy** — 2020–2023 are checked against their files; 2019 and earlier aren't supported yet.
+- [ ] **Verify every version in a running copy** — 2021 and 2022 are checked against their files; 2019 and earlier aren't supported yet.
 
 <details>
 <summary><b>Done</b></summary>

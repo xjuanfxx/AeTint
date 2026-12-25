@@ -112,13 +112,15 @@ pub fn css(c: Rgb, alpha: Option<&str>) -> String {
     }
 }
 
+/// Luminancia relativa WCAG (0..1).
+pub fn luminance(c: Rgb) -> f32 {
+    let [r, g, b] = c.map(to_lin);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
 /// Contraste WCAG entre dos colores.
 pub fn contrast(a: Rgb, b: Rgb) -> f32 {
-    let y = |c: Rgb| {
-        let [r, g, b] = c.map(to_lin);
-        0.2126 * r + 0.7152 * g + 0.0722 * b
-    };
-    let (ya, yb) = (y(a), y(b));
+    let (ya, yb) = (luminance(a), luminance(b));
     (ya.max(yb) + 0.05) / (ya.min(yb) + 0.05)
 }
 

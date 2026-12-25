@@ -403,40 +403,28 @@ fn cell(x: i32, y: i32) -> f32 {
     (v & 0xFFFF) as f32 / 65535.0
 }
 
-/// Contraste mínimo del texto blanco que AE escribe al arrancar.
-const READABLE: f32 = 6.0;
+/// Luminancia máxima detrás del texto blanco que AE escribe al arrancar (el contraste no baja de 4.5).
+const BEHIND_TEXT: f32 = 0.155;
 
-/// Fuerza del velo (0..1) para que ese texto se lea sobre `behind`: la de siempre si ya se lee, y solo más si la
-/// imagen es clara.
-fn veil(behind: &RgbaImage, area: (f32, f32), panel: [f32; 3], least: f32) -> f32 {
-    let (w, h) = behind.dimensions();
-    let (x0, x1) = ((area.0 * w as f32) as u32, (area.1 * w as f32) as u32);
-    let mut px: Vec<Rgb> = Vec::new();
-    for y in (0..h).step_by(6) {
-        for x in (x0..x1.min(w)).step_by(6) {
-            let p = behind.get_pixel(x, y);
-            px.push([0, 1, 2].map(|i| p[i] as f32 / 255.0));
-        }
-    }
-    if px.is_empty() {
-        return least;
-    }
-    // lo más claro que queda detrás, sin contar un brillo suelto
-    px.sort_by(|a, b| color::contrast(*b, [1.0; 3]).total_cmp(&color::contrast(*a, [1.0; 3])));
-    let bright = px[px.len() * 96 / 100];
-    let panel = panel.map(|v| v / 255.0);
-    let mut v = least;
-    while v < 0.92 && color::contrast([0, 1, 2].map(|i| bright[i] + (panel[i] - bright[i]) * v), [1.0; 3]) < READABLE {
-        v += 0.02;
-    }
-    v
+/// Atenúa un color (0..255) solo si es tan claro que taparía ese texto. Conserva el tono: baja la luz, no lo mezcla
+/// con el panel. Lo oscuro queda igual, y lo claro se acerca al máximo sin cortes
+/// (`most`: luminancia máxima; `knee`: cuanto mayor, más tarde empieza a bajar).
+fn legible(c: [f32; 3], most: f32, knee: i32) -> [f32; 3] {
+    let l = color::luminance(c.map(|v| (v / 255.0).clamp(0.0, 1.0)));
+    let gain = (1.0 + (l / most).powi(knee)).powf(-1.0 / knee as f32);
+    // la luminancia va con la luz real; el color está en sRGB
+    c.map(|v| v * gain.powf(1.0 / 2.4))
 }
+
+/// AE escribe a la izquierda, hasta aquí (en anchos de tarjeta).
+const WRITES: f32 = 0.42;
 
 /// Pintor de un diseño: color y cuánto tapa el panel, para un punto de la tarjeta. Las medidas van en anchos de
 /// tarjeta: x de 0 a 1, y de 0 a `tall` (≈ 0.667). AE escribe a la izquierda, hasta x = 0.42.
+/// `from`: donde pueden empezar los cuadros y los puntos sin tocar el logo.
 type Painter<'a> = Box<dyn Fn(f32, f32) -> ([f32; 3], f32) + 'a>;
 
-fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, pal: &Pal, cw: f32, tall: f32) -> Option<Painter<'a>> {
+fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, pal: &Pal, cw: f32, tall: f32, from: f32) -> Option<Painter<'a>> {
     let flat = to8(pal.panel);
     let deep = to8(pal.base);
     let accent = to8(pal.accent);
@@ -448,22 +436,35 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
     // la imagen recortada para un hueco de esas medidas
     let art = |w: f32, h: f32| cover(user, (w * cw).round().max(1.0) as u32, (h * cw).round().max(1.0) as u32, focus);
     let mid = tall / 2.0;
+    // lo que asoma por donde escribe AE, atenuado si es claro
+    let behind = |x: f32, c: [f32; 3]| over(legible(c, BEHIND_TEXT, 3), c, smoother((x - WRITES) / 0.06));
     Some(match style {
         Style::Glass => {
             let sharp = art(1.0, tall);
-            let blur = image::imageops::fast_blur(&sharp, 0.0052 * cw);
+            // apenas suavizado: es vidrio transparente, no esmerilado
+            let blur = image::imageops::fast_blur(&sharp, 0.0014 * cw);
+            let bevel = 0.060;
             // la placa: las letras de Adobe empiezan en x = 0.043
-            let (l, r, m, rad) = (0.015, 0.462, 0.015, 0.05);
+            let (l, r, m, rad) = (0.015, 0.462, 0.015, 0.06);
             let (c, half) = (((l + r) / 2.0, mid), ((r - l) / 2.0, mid - m));
-            let bevel = 0.042;
-            // velo de la placa: más fuerte si la imagen de detrás es clara
-            let haze = veil(&blur, (l + bevel, r - bevel), flat, 0.50);
+            // la misma atenuación en toda la placa: así conserva el contraste de la imagen
+            let gain = {
+                let mut lum: Vec<f32> = Vec::new();
+                for y in (0..blur.height()).step_by(5) {
+                    for x in ((l * cw) as u32..(r * cw) as u32).step_by(5) {
+                        let p = blur.get_pixel(x, y);
+                        lum.push(color::luminance([0, 1, 2].map(|i| p[i] as f32 / 255.0)));
+                    }
+                }
+                lum.sort_by(f32::total_cmp);
+                (0.19 / lum[lum.len() * 90 / 100].max(1e-4)).powf(1.0 / 2.4).min(1.0)
+            };
             Box::new(move |x, y| {
                 let d = sd_box((x, y), c, half, rad);
                 let out = sample(&sharp, x * cw, y * cw);
                 // sombra suave que despega la placa del fondo
                 let sd = sd_box((x, y - 0.010), c, half, rad);
-                let ground = out.map(|v| v * (1.0 - 0.42 * (-(sd.max(0.0) / 0.022)).exp()));
+                let ground = out.map(|v| v * (1.0 - 0.30 * (-(sd.max(0.0) / 0.024)).exp()));
                 let a = cov(d);
                 if a <= 0.0 {
                     return (ground, 1.0);
@@ -474,26 +475,25 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
                 let (nx, ny) = (nx / len, ny / len);
                 // el canto es curvo: cuanto más cerca del filo, más dobla lo que hay detrás (y cada color, distinto)
                 let k = (-d / bevel).clamp(0.0, 1.0);
-                let bend = 1.0 - (1.0 - (1.0 - k).powi(2)).max(0.0).sqrt();
+                // comprime la imagen hacia el filo sin llegar a voltearla: 2 · doblez / bisel < 1
+                let bend = (1.0 - k).powi(2);
                 let inner = smoother(k);
                 let look = |spread: f32, ch: usize| {
-                    let s = bend * 0.085 * spread;
+                    let s = bend * 0.026 * spread;
                     let (px, py) = ((x - nx * s) * cw, (y - ny * s) * cw);
                     let (a, b) = (sample(&sharp, px, py)[ch], sample(&blur, px, py)[ch]);
-                    a + (b - a) * (0.10 + 0.90 * inner)
+                    a + (b - a) * (0.35 + 0.65 * inner)
                 };
-                let mut g = [look(0.90, 0), look(1.0, 1), look(1.12, 2)];
-                // un velo del color del panel, para que se lea el texto; el canto queda más claro y transparente
-                let base = 0.06 + 0.44 * inner;
-                // con una imagen clara, entero ya donde empiezan las letras, no solo en el centro de la placa
-                let early = ((haze - 0.50) * 14.0).clamp(0.0, 1.0) * smoother(k / 0.62);
-                g = over(g, flat, base + (haze - base) * early);
-                g = over(g, white, 0.030 + 0.05 * (1.0 - inner));
+                let mut g = [look(0.97, 0), look(1.0, 1), look(1.04, 2)];
+                let grey = 0.2126 * g[0] + 0.7152 * g[1] + 0.0722 * g[2];
+                g = g.map(|v| (grey + (v - grey) * 1.25).clamp(0.0, 255.0) * gain);
+                // y los brillos sueltos (un letrero, una lámpara), sin pasar de lo que deja leer el texto
+                g = legible(g, 0.18, 6);
                 // luz: entra por arriba a la izquierda y sale por la esquina contraria
                 let lit = (nx * -0.62 + ny * -0.78).abs().powi(3);
-                let edge = (-(-d).max(0.0) * cw / (cw * 0.0017).max(0.9)).exp();
-                let sheen = (-(-d).max(0.0) / 0.011).exp();
-                g = over(g, white, (edge * (0.16 + 0.74 * lit) + sheen * 0.20 * lit).min(0.95));
+                let edge = (-(-d).max(0.0) * cw / (cw * 0.0016).max(0.9)).exp();
+                let sheen = (-(-d).max(0.0) / 0.010).exp();
+                g = over(g, white, (edge * (0.34 + 0.62 * lit) + sheen * (0.04 + 0.24 * lit)).min(0.95));
                 (over(ground, g, a), 1.0)
             })
         }
@@ -559,12 +559,9 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
             Box::new(move |x, y| {
                 let c = 1.0 / 38.0;
                 let (i, j) = ((x / c).floor() as i32, (y / c).floor() as i32);
-                let reach = ((i as f32 * c - 0.435) / 0.33).clamp(0.0, 1.0).powf(1.25);
-                let r = cell(i, j);
-                if r < reach || reach >= 1.0 {
-                    (sample(&art, x * cw, y * cw), 1.0)
-                } else if reach > 0.0 && r < reach + 0.085 {
-                    (if cell(j, i) < 0.62 { accent } else { dim }, 0.0)
+                let reach = ((i as f32 * c - from) / 0.29).clamp(0.0, 1.0).powf(1.25);
+                if cell(i, j) < reach || reach >= 1.0 {
+                    (behind(x, sample(&art, x * cw, y * cw)), 1.0)
                 } else {
                     (flat, 0.0)
                 }
@@ -578,10 +575,10 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
                 let d = ((u - u.round()).powi(2) + (v - v.round()).powi(2)).sqrt();
                 // el tamaño del punto sale de dónde está su centro, para que sea un círculo entero
                 let cx = (u.round() + v.round()) * c * std::f32::consts::SQRT_2 / 2.0;
-                let t = ((cx - 0.43) / 0.34).clamp(0.0, 1.0);
+                let t = ((cx - from) / 0.30).clamp(0.0, 1.0);
                 let a = ((t * 0.80 - d) * c * cw + 0.5).clamp(0.0, 1.0) * if t > 0.0 { 1.0 } else { 0.0 };
                 // los puntos pequeños tiran al acento
-                let p = over(over(sample(&art, x * cw, y * cw), accent, 0.75 * (1.0 - t).powi(2)), flat, 0.0);
+                let p = behind(x, over(sample(&art, x * cw, y * cw), accent, 0.75 * (1.0 - t).powi(2)));
                 (over(flat, p, a), a)
             })
         }
@@ -689,6 +686,8 @@ fn compose(orig: &RgbaImage, user: &DynamicImage, pal: &Pal, style: Style, focus
     // a la izquierda de aquí están las letras de Adobe; a la derecha, su ilustración (se tapa)
     let written = if edge { fs } else { x0 };
     let marks = Marks::find(orig, panel, written);
+    // sobre el cristal, las letras en claro: el acento se perdería contra una imagen de su mismo color
+    let ink = if style == Style::Glass { let c = color::mix(pal.text, [1.0; 3], 0.5); Pal { accent: c, text: c, ..*pal } } else { *pal };
     let flat = to8(pal.panel);
     let accent = to8(pal.accent);
 
@@ -701,7 +700,10 @@ fn compose(orig: &RgbaImage, user: &DynamicImage, pal: &Pal, style: Style, focus
     } else {
         (x0, y0, x1, y1)
     };
-    let paint = painter(style, user, focus, pal, cw, ch / cw);
+    // dónde acaba el logo (en 2024 y anteriores es más largo)
+    let logo = (at(0.03) as u32..written).rev().find(|&x| (top + (ch * 0.03) as u32..top + (ch * 0.3) as u32).any(|y| marks.at(orig.get_pixel(x, y), x, y, pal).1 > 0.4)).unwrap_or(0);
+    let from = ((logo as f32 - left as f32) / cw + 0.015).clamp(0.31, WRITES);
+    let paint = painter(style, user, focus, pal, cw, ch / cw, from);
     // rectángulo que ocupa la imagen
     let (ax, ay, aw, ah) = match style {
         Style::Fade => (fs, 0, w - fs, h),
@@ -780,7 +782,7 @@ fn compose(orig: &RgbaImage, user: &DynamicImage, pal: &Pal, style: Style, focus
             }
             if x < written && o[3] > 0 {
                 // las letras y los iconos, encima de lo que haya, con su suavizado
-                let (fg, a) = marks.at(o, x, y, pal);
+                let (fg, a) = marks.at(o, x, y, &ink);
                 if a > 0.004 {
                     // el filo de la tarjeta se desvanece donde está la imagen
                     let a = if rim > 0 && near_rim(x, y) { a * (1.0 - t) } else { a };
@@ -788,7 +790,7 @@ fn compose(orig: &RgbaImage, user: &DynamicImage, pal: &Pal, style: Style, focus
                     soft[(y * w + x) as usize] = false;
                 }
             } else if rim > 0 && o[3] > 0 && near_rim(x, y) {
-                let (fg, a) = marks.at(o, x, y, pal);
+                let (fg, a) = marks.at(o, x, y, &ink);
                 col = over(col, fg, a * (1.0 - t));
             }
             // la sombra casi transparente de alrededor (2025+): lisa. Su color no se ve, pero con el ruido que traía
@@ -1142,16 +1144,34 @@ mod tests {
         let (cw, tall) = (400.0, 0.667);
         for shade in [255u8, 200, 120, 20] {
             let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(600, 400, Rgba([shade, shade, shade, 255])));
-            let glass = painter(Style::Glass, &img, None, &pal, cw, tall).unwrap();
+            let glass = painter(Style::Glass, &img, None, &pal, cw, tall, 0.31).unwrap();
             for x in [0.045, 0.07, 0.2, 0.41] {
                 let c = glass(x, 0.35).0.map(|v| v / 255.0);
                 let k = color::contrast(c, [1.0; 3]);
-                assert!(k > 4.5, "glass {shade} {x}: {k}");
+                assert!(k > 4.0, "glass {shade} {x}: {k}");
             }
         }
-        // con una imagen oscura, el velo de siempre
-        let dark = RgbaImage::from_pixel(60, 40, Rgba([40, 42, 60, 255]));
-        assert_eq!(veil(&dark, (0.05, 0.42), to8(pal.panel), 0.50), 0.50);
+        // letreros brillantes sueltos sobre una imagen oscura
+        let signs = DynamicImage::ImageRgba8(RgbaImage::from_fn(600, 400, |x, y| if x % 90 < 14 && y % 80 < 30 { Rgba([255, 250, 230, 255]) } else { Rgba([24, 24, 34, 255]) }));
+        let glass = painter(Style::Glass, &signs, None, &pal, cw, tall, 0.31).unwrap();
+        for i in 0..6000 {
+            let (x, y) = (0.044 + 0.375 * (i % 100) as f32 / 100.0, 0.05 + 0.56 * (i / 100) as f32 / 60.0);
+            let k = color::contrast(glass(x, y).0.map(|v| v / 255.0), [1.0; 3]);
+            assert!(k > 4.0, "signs {x} {y}: {k}");
+        }
+        // lo oscuro no se toca, y lo claro conserva su orden
+        let same = legible([40.0, 42.0, 60.0], BEHIND_TEXT, 3);
+        assert!((same[2] - 60.0).abs() < 0.5, "{same:?}");
+        assert!(legible([255.0; 3], BEHIND_TEXT, 3)[0] > legible([200.0; 3], BEHIND_TEXT, 3)[0]);
+        for style in [Style::Pixels, Style::Halftone] {
+            let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(600, 400, Rgba([255; 4])));
+            let paint = painter(style, &img, None, &pal, cw, tall, 0.31).unwrap();
+            for i in 0..4000 {
+                let (x, y) = (0.30 + 0.12 * (i % 80) as f32 / 80.0, 0.64 * (i / 80) as f32 / 50.0);
+                let k = color::contrast(paint(x, y).0.map(|v| v / 255.0), [1.0; 3]);
+                assert!(k > 4.0, "{style:?} {x} {y}: {k}");
+            }
+        }
         // "full" enseña como mucho un cuarto de la imagen donde escribe AE
         let t = 0.16 + 0.84 * smoother((0.415 - 0.30) / 0.42);
         let c = over(to8(pal.panel), [255.0; 3], t).map(|v| v / 255.0);

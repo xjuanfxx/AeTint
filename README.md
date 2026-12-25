@@ -1,32 +1,137 @@
 <p align="center">
-  <img src="docs/banner.png" alt="AeTint — full themes for After Effects on Windows" width="100%">
+  <a href="https://xjuanfxx.github.io/AeTint/">
+    <img src="docs/og-card.png" alt="AeTint: theme every corner of After Effects. Panels, timeline, menus, title bar and splash screen, recoloured from one palette." width="100%">
+  </a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-7A80C2?style=for-the-badge&labelColor=1E1E2E" alt="Windows 10 | 11">
-  <img src="https://img.shields.io/badge/After%20Effects-2020%E2%80%932027-7A80C2?style=for-the-badge&labelColor=1E1E2E" alt="After Effects 2020–2027">
-  <img src="https://img.shields.io/badge/Rust-Slint-7A80C2?style=for-the-badge&labelColor=1E1E2E" alt="Rust + Slint">
-  <img src="https://img.shields.io/badge/License-GPL--3.0-7A80C2?style=for-the-badge&labelColor=1E1E2E" alt="GPL-3.0">
+  <a href="https://github.com/xjuanfxx/AeTint/releases/latest"><img src="https://img.shields.io/github/v/release/xjuanfxx/AeTint?style=for-the-badge&label=Download&labelColor=7A80C2&color=1E1E2E" alt="Download the latest release"></a>
+  <a href="https://xjuanfxx.github.io/AeTint/"><img src="https://img.shields.io/badge/Website-1E1E2E?style=for-the-badge" alt="Website"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-7A80C2?style=for-the-badge&labelColor=1E1E2E" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/After%20Effects-2020%E2%80%932027-7A80C2?style=for-the-badge&labelColor=1E1E2E" alt="After Effects 2020 to 2027">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-7A80C2?style=for-the-badge&labelColor=1E1E2E" alt="GPL-3.0 license"></a>
+</p>
+
+<h3 align="center">Pick six colours. After Effects wears them everywhere.</h3>
+
+<p align="center">
+  Even where other theming tools can't reach: the time navigator, the Home screen,<br>
+  the File / Edit… menus, the title bar and the splash screen.
 </p>
 
 <p align="center">
-  <b>Recolour After Effects with your own palette — including the parts other theming tools can't reach:</b><br>
-  the timeline's time navigator, the Home screen, the File / Edit… menus and the title bar.
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#included-themes">Themes</a> ·
+  <a href="#splash-screens">Splash screens</a> ·
+  <a href="#compatibility">Compatibility</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#faq">FAQ</a>
 </p>
 
-<p align="center">
-  <a href="https://xjuanfxx.github.io/AeTint/"><b>Website</b></a> ·
-  <a href="https://github.com/xjuanfxx/AeTint/releases/latest"><b>Download</b></a>
-</p>
-
----
+<br>
 
 <p align="center">
-  <img src="docs/app-dark.png" alt="AeTint with Catppuccin Mocha" width="49%">
+  <img src="docs/app-dark.png" alt="AeTint with the Catppuccin Mocha palette" width="49%">
   <img src="docs/app-light.png" alt="AeTint editing the light palette" width="49%">
 </p>
 
-## What it themes
+## Quick start
+
+1. **Download** `AeTint-Setup.exe` from the [latest release](https://github.com/xjuanfxx/AeTint/releases/latest) and run it. No administrator rights needed.
+2. **Close After Effects**, open AeTint and pick a theme, or set your own colours.
+3. Tick your versions under **Install to** and press **Apply theme**. Windows asks for permission the first time, because After Effects lives in `Program Files`.
+
+Open After Effects and that's it. Changed your mind? **Restore** brings back Adobe's look.
+
+> [!IMPORTANT]
+> After Effects updates replace Adobe's files with new, unthemed ones. Press **Apply theme** again after updating.
+
+<details>
+<summary><b>More about installing, updating and uninstalling</b></summary>
+<br>
+
+- AeTint installs for your user in `%LOCALAPPDATA%\Programs\AeTint`, with Start menu and desktop shortcuts.
+- It checks GitHub for new releases when it opens. When there is one, an **Update** badge appears next to the logo. Running a newer setup updates it in place.
+- Uninstall it from **Settings → Apps**. The uninstaller can restore After Effects to its original colours and, if you want, delete your settings and saved themes.
+- Prefer a portable copy? `AeTint-windows-x64.zip` has the same three files. Keep them together.
+</details>
+
+## Features
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/app-picker.png" alt="The HSL colour picker open over the preview">
+      <h3>One palette, everywhere</h3>
+      Background, panels, frames, fields, text and accent drive hundreds of Adobe greys, so every in-between shade follows your palette. Choose with an HSL picker or type the hex code, and watch it live on a preview of After Effects.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/app-splash.png" alt="The Splash tab with a live preview of the Liquid glass design">
+      <h3>Your own splash screen</h3>
+      Use any PNG or JPG, or one of three backgrounds drawn from your palette. There are 12 designs, and <b>Duotone</b> repaints the image in your colours. AeTint frames the most interesting part on its own, or click the image to choose.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/app-themes.png" alt="My themes with four saved palettes">
+      <h3>Save and share themes</h3>
+      Keep your palettes in <b>My themes</b> and switch with one click. Export one as an <code>.aetint</code> file: whoever gets it double-clicks it and it opens in AeTint.
+    </td>
+    <td width="50%" valign="top">
+      <p align="center"><img src="docs/menus.png" alt="The Effect menu with the theme applied" width="56%"></p>
+      <h3>Menus that actually match</h3>
+      Menu bar, dropdowns, long multi-column menus like <i>Effect</i>, borders, separators, hover and the title bar. All of them follow your palette.
+    </td>
+  </tr>
+</table>
+
+- **Dark and light.** Every theme has both palettes. Switch brightness in After Effects and the menus and title bar follow. The light one is for AE 2025 and newer.
+- **Safe by design.** Originals are backed up before anything changes, and nothing is written if a file doesn't look the way AeTint expects.
+- **Light on your PC.** About 35 MB of RAM, no GPU use and ~0 % CPU in the background.
+- **Clear feedback.** The status line says what happened. If something fails, click the message for the full log or press **Retry**.
+- **Timeline touches.** The playhead and keyframes follow your accent, and you can set the navigator and work area by hand.
+- **English and Spanish**, with sharp text at any display scaling.
+
+## Included themes
+
+Fifteen to start from, each with a dark and a light palette.
+
+<p align="center">
+  <img src="docs/themes.webp" alt="The 15 included themes, each shown half dark and half light: Catppuccin Mocha, Tokyo Night, Rosé Pine, Nord, Gruvbox, Dracula, One Dark, Monokai, Solarized, GitHub, Everforest, Kanagawa, Ayu, Graphite and AE original" width="100%">
+</p>
+
+## Splash screens
+
+One image, twelve ways to show it. The panel and the logo follow your palette in all of them.
+
+<p align="center">
+  <img src="docs/splash-designs.webp" alt="The 12 splash designs: Liquid glass, Neon, Photos, Echo, Slats, Pixels, Halftone, Slant, Curve, Full, Frame and Fade" width="100%">
+</p>
+
+## Compatibility
+
+| Version | Panels & timeline | Home screen | Menus & title bar |
+|---|:---:|:---:|:---:|
+| After Effects 2027 | ✅ tested | ✅ tested | ✅ |
+| After Effects 2026 | ✅ tested (26.5) | ✅ tested | ✅ tested |
+| After Effects 2025 | 🟡 files checked (25.6) | 🟡 very likely | ✅ |
+| After Effects 2024 | ✅ tested (24.6) | ✅ tested | ✅ tested |
+| After Effects 2023 | 🟡 files checked (23.6) | ➖ | ✅ |
+| After Effects 2022 | 🟡 files checked (22.6) | ➖ | ✅ |
+| After Effects 2021 | 🟡 files checked (18.4) | ➖ | ✅ |
+| After Effects 2020 | 🟡 files checked (17.7) | ➖ | ✅ |
+| 2019 and earlier | ❔ | ➖ | ✅ |
+
+*Files checked* means AeTint reads and themes that version's `dvaui.dll` and `AfterFXLib.dll` correctly, but it hasn't been tried inside a running copy yet.
+
+After Effects 2024 and earlier still use Adobe's older interface: most of its colours live in XML themes inside `AfterFXLib.dll` (with a brightness slider instead of three modes), and its Home screen is the copy shared with other Adobe apps in `Common Files` (Photoshop, Illustrator or Premiere use it too when it's newer than their own, so it would follow your After Effects palette). AeTint handles both interfaces.
+
+Menus and the title bar belong to Windows, so they work with any version.
+
+## How it works
+
+Each part of After Effects keeps its colours somewhere different, so AeTint has a way in for each one.
 
 | Area of After Effects | Where the colour lives | How AeTint changes it | Lasts |
 |---|---|---|---|
@@ -34,85 +139,6 @@
 | Timeline: time navigator, ruler, work area, playhead, layer bars, graph editor | `AfterFXLib.dll` — the `AE-SPECTRUM-COLORTHEMES` table (~120 colours) and, up to 2024, the XML colour themes | Rewrites them in place (same file size) | Until you restore |
 | Home screen | UXP plugin `com.adobe.ccx.start` — Spectrum stylesheets | Recolours only the rules for each brightness | Until you restore |
 | File / Edit… menus, dropdowns, title bar | Windows (Win32 menus + DWM) | `aetint_menu.dll`, loaded by the `AeTint.aex` plugin | While AE is open |
-
-## Features
-
-- **One palette, everywhere.** Six colours — background, panels, frames, fields, text and accent — drive hundreds of Adobe greys. Each grey lands between your colours by lightness, so every in-between shade follows the palette.
-- **Dark and light.** Every theme has a **Dark** palette (AE's *Darkest* and *Dark*) and a **Light** palette (AE's *Light*). Switch brightness in AE and the menus and title bar follow live. The light palette is for AE 2025 and newer; AE 2024 and older (which have a brightness slider instead) always get the dark one.
-- **Presets** with both versions: Catppuccin Mocha / Latte, Tokyo Night / Day, Rosé Pine / Dawn, Nord / Snow Storm, Gruvbox, Dracula, One Dark / One Light, Monokai, Solarized, GitHub, Everforest, Kanagawa, Ayu, Graphite, and AE's own colours. Scroll the strip with the mouse wheel or the ‹ › arrows.
-- **Colour picker with HSL**: a saturation/brightness square plus hue, saturation and lightness sliders, each with a box to type the exact value, and the hex code.
-- **My themes** — save your palettes (including hand-picked timeline colours) and switch with one click. **Export** one as a `.aetint` file to share it; whoever gets it double-clicks the file (or uses **Import…**) and it opens in AeTint.
-- **Your own splash screen** — in the **Splash** tab, pick a PNG or JPG (any resolution) or one of three backgrounds drawn from your palette (**Aurora**, **Waves**, **Contour**), and see the result live before applying. **12 designs**: Fade, Frame, Full, Slant, Curve, Liquid glass, Echo, Slats, Pixels, Halftone, Photos and Neon, plus a **Duotone** option that repaints the image in your palette. AeTint frames the most detailed part of the image on its own, or click the image to choose what shows. The panel and logo follow your palette. It's written into the three splash sizes in place, so **Restore** undoes it like everything else.
-- **Timeline overrides** for the navigator and work area. The playhead and keyframes follow the accent colour, and the selected layer uses AE's label colours.
-- **Live preview** of After Effects inside the app, with smooth transitions when you switch between Dark and Light, presets or themes. The **Tint menu & title** switch sits on the preview's menu bar (on by default).
-- **Menus that actually match**: menu bar, dropdowns, multi-column menus like *Effect*, borders, separators, hover and the title bar.
-- **Safe by design**: originals are backed up and **Restore** puts them back. Nothing is written if a file doesn't look the way AeTint expects.
-- **Clear feedback**: the status line says what happened; if something fails, click the message to open the full log (`aetint.log`) or press **Retry**. A short sound plays when it's done or fails (you can turn it off).
-- **Light on your PC**: about 35 MB of RAM, no GPU use, ~0 % CPU in the background, and sharp text at 100 %, 125 %, 150 %… display scaling.
-- **English and Spanish** UI, custom title bar with rounded corners.
-
-<p align="center">
-  <img src="docs/app-splash.png" alt="The Splash tab with a live preview" width="49%">
-  <img src="docs/splash-designs.webp" alt="The 12 splash designs" width="49%">
-</p>
-
-<p align="center">
-  <img src="docs/app-picker.png" alt="HSL colour picker" width="49%">
-  <img src="docs/app-themes.png" alt="My themes library" width="49%">
-</p>
-
-<p align="center">
-  <img src="docs/menus.png" alt="Themed Effect menu" width="30%">
-</p>
-
-## Getting started
-
-### Install
-
-Download **`AeTint-Setup.exe`** from the [latest release](https://github.com/xjuanfxx/AeTint/releases/latest) and run it. It installs AeTint for your user in `%LOCALAPPDATA%\Programs\AeTint` (no administrator rights needed), adds Start menu / desktop shortcuts and an entry in **Settings → Apps** to uninstall it. Running a newer setup updates AeTint in place.
-
-The uninstaller can restore After Effects to its original colours (removing the `AeTint.aex` plugin) and optionally delete your settings and saved themes.
-
-AeTint checks GitHub for new releases when it opens; when there is one, an **Update** badge appears next to the logo.
-
-Prefer a portable copy? `AeTint-windows-x64.zip` has the same three files.
-
-### Requirements
-
-- Windows 10 or 11
-- After Effects 2020–2027 (2024, 2026 and 2027 tested; 2020–2023 and 2025 checked against their files)
-- [Rust](https://rustup.rs) to build it yourself
-
-### Build
-
-```bash
-git clone https://github.com/xjuanfxx/AeTint.git
-cd AeTint
-cargo build --release --workspace --exclude aetint_setup
-cargo build --release -p aetint_setup   # the installer embeds the files built above
-```
-
-Everything ends up in `target\release`. Keep these three files together:
-
-| File | What it is |
-|---|---|
-| `AeTint.exe` | The app |
-| `aetint_menu.dll` | Paints the menus and title bar inside After Effects |
-| `aetint_loader.dll` | Installed into AE as `AeTint.aex` — loads the DLL above when AE starts |
-
-### Use
-
-1. **Close After Effects.**
-2. Open `AeTint.exe`, pick a preset from the strip under the preview (or set your own colours in the panel on the right) and check both **Dark** and **Light**.
-3. Under **Install to**, tick the versions to theme and press **Apply theme**. The first time, Windows asks for administrator permission to write to `Program Files`.
-4. Keep the **Tint menu & title** switch (on the preview's menu bar) on to theme the File / Edit… menus and the title bar.
-5. Open After Effects.
-
-To undo everything, press **Restore**.
-
-> **After Effects updates** replace Adobe's files with new, unthemed ones. Press **Apply theme** again after updating.
-
-## How it works
 
 <details>
 <summary><b>Panels — <code>dvaui.dll</code></b></summary>
@@ -161,45 +187,6 @@ AeTint always themes **from the original file**, never on top of a theme:
 Everything is located by name, not by fixed offsets, so different builds work as long as Adobe keeps the format. Every written file is verified byte for byte.
 </details>
 
-## Compatibility
-
-| Version | Panels & timeline | Home screen | Menus & title bar |
-|---|:---:|:---:|:---:|
-| After Effects 2027 | ✅ tested | ✅ tested | ✅ |
-| After Effects 2026 | ✅ tested (26.5) | ✅ tested | ✅ tested |
-| After Effects 2025 | 🟡 files checked (25.6) | 🟡 very likely | ✅ |
-| After Effects 2024 | ✅ tested (24.6) | ✅ tested | ✅ tested |
-| After Effects 2023 | 🟡 files checked (23.6) | ➖ | ✅ |
-| After Effects 2022 | 🟡 files checked (22.6) | ➖ | ✅ |
-| After Effects 2021 | 🟡 files checked (18.4) | ➖ | ✅ |
-| After Effects 2020 | 🟡 files checked (17.7) | ➖ | ✅ |
-| 2019 and earlier | ❔ | ➖ | ✅ |
-
-*Files checked* means AeTint reads and themes that version's `dvaui.dll` and `AfterFXLib.dll` correctly, but it hasn't been tried inside a running copy yet.
-
-After Effects 2024 and earlier still use Adobe's older interface: most of its colours live in XML themes inside `AfterFXLib.dll` (with a brightness slider instead of three modes), and its Home screen is the copy shared with other Adobe apps in `Common Files` (Photoshop, Illustrator or Premiere use it too when it's newer than their own, so it would follow your After Effects palette). AeTint handles both interfaces.
-
-Menus and the title bar belong to Windows, so they work with any version.
-
-## Development
-
-```text
-src/                 the app: colour engine, PE parsing, dvaui / AfterFXLib / UXP rewriters, installer
-ui/app.slint         the interface
-crates/menuhook      aetint_menu.dll — menus and title bar inside After Effects
-crates/loader        aetint_loader.dll → AeTint.aex — the startup plugin
-crates/menutest      a Win32 test window with AE-like menus
-crates/setup         AeTint-Setup.exe — installer and uninstaller with the app's look
-```
-
-```bash
-cargo test --workspace
-target\release\AeTint.exe --dry-run out-folder        # build themed files into a folder, install nothing
-target\release\menutest.exe --open --menu 4 --dll target\release\aetint_menu.dll
-```
-
-Create `%LOCALAPPDATA%\AeTint\debug.flag` to make the DLL log to `%LOCALAPPDATA%\AeTint\menu.log`; the plugin logs to `loader.log`.
-
 ## FAQ
 
 <details>
@@ -239,10 +226,10 @@ After Effects lives in `C:\Program Files`, which only administrators can write t
 |---|---|
 | `%LOCALAPPDATA%\Programs\AeTint` | The app (installer) |
 | `%LOCALAPPDATA%\AeTint\config.json` | Your palettes, language and options |
-| `%LOCALAPPDATA%\AeTint	hemes.json` | **My themes** |
+| `%LOCALAPPDATA%\AeTint\themes.json` | **My themes** |
 | `%LOCALAPPDATA%\AeTint\originals` | Backups of Adobe's original files — needed by **Restore** |
 | `%LOCALAPPDATA%\AeTint\splash.png` / `.jpg` | A copy of the image you picked for the splash screen |
-| `%LOCALAPPDATA%\AeTintetint.log` | What AeTint did each time you applied or restored, with full error messages |
+| `%LOCALAPPDATA%\AeTint\aetint.log` | What AeTint did each time you applied or restored, with full error messages |
 | `%LOCALAPPDATA%\AeTint\menu.json` | Menu and title bar colours read live by the DLL |
 </details>
 
@@ -286,15 +273,56 @@ Press **Restore** in AeTint, or uninstall it from **Settings → Apps** with *Re
 - [ ] **Theme import from editors** — turn a VS Code or terminal colour scheme into an AeTint theme.
 - [ ] **Verify every version in a running copy** — 2020–2023 and 2025 are checked against their files; 2019 and earlier aren't supported yet.
 
-**Done**
+<details>
+<summary><b>Done</b></summary>
+<br>
 
 - [x] **Light and sharp** — CPU renderer (~35 MB of RAM, no GPU), crisp at any display scaling *(v0.4.0)*.
 - [x] **After Effects 2020–2022** *(v0.4.0)*.
 - [x] **HSL colour picker, more presets and an optional watchdog** *(v0.4.0)*.
 - [x] **Export / import themes** — share a theme as a `.aetint` file and open it with a double-click *(v0.3.1)*.
-- [x] **Custom splash screen** *(v0.3.1)*; Splash tab and smart framing *(v0.4.3)*; 12 designs, palette backgrounds and a live preview *(v0.4.5)*.
+- [x] **Custom splash screen** *(v0.3.1)*; Splash tab and smart framing *(v0.4.3)*; 12 designs, palette backgrounds and a live preview *(v0.4.5)*; see-through Liquid glass *(v0.4.7)*.
+</details>
 
 Ideas and requests are welcome in [Issues](https://github.com/xjuanfxx/AeTint/issues).
+
+## Development
+
+```text
+src/                 the app: colour engine, PE parsing, dvaui / AfterFXLib / UXP rewriters, installer
+ui/app.slint         the interface
+crates/menuhook      aetint_menu.dll — menus and title bar inside After Effects
+crates/loader        aetint_loader.dll → AeTint.aex — the startup plugin
+crates/menutest      a Win32 test window with AE-like menus
+crates/setup         AeTint-Setup.exe — installer and uninstaller with the app's look
+```
+
+```bash
+cargo test --workspace
+target\release\AeTint.exe --dry-run out-folder        # build themed files into a folder, install nothing
+target\release\menutest.exe --open --menu 4 --dll target\release\aetint_menu.dll
+```
+
+Create `%LOCALAPPDATA%\AeTint\debug.flag` to make the DLL log to `%LOCALAPPDATA%\AeTint\menu.log`; the plugin logs to `loader.log`.
+
+### Build it yourself
+
+You need [Rust](https://rustup.rs).
+
+```bash
+git clone https://github.com/xjuanfxx/AeTint.git
+cd AeTint
+cargo build --release --workspace --exclude aetint_setup
+cargo build --release -p aetint_setup   # the installer embeds the files built above
+```
+
+Everything ends up in `target\release`. Keep these three files together:
+
+| File | What it is |
+|---|---|
+| `AeTint.exe` | The app |
+| `aetint_menu.dll` | Paints the menus and title bar inside After Effects |
+| `aetint_loader.dll` | Installed into AE as `AeTint.aex` — loads the DLL above when AE starts |
 
 ## Credits
 

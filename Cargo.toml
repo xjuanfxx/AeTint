@@ -1,9 +1,9 @@
 [workspace]
-members = [".", "crates/menuhook", "crates/menutest", "crates/loader", "crates/setup"]
+members = [".", "crates/menuhook", "crates/menutest", "crates/loader", "crates/loader-pr", "crates/setup"]
 
 [package]
 name = "aetint"
-version = "0.4.8"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.88"
 description = "AeTint — temas completos para After Effects (paneles, timeline y menús)"
@@ -27,7 +27,7 @@ png = "0.17"
 color_quant = "1.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_Diagnostics_ToolHelp", "Win32_Graphics_Dwm", "Win32_Networking_WinHttp", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Media_Audio", "Win32_UI_Controls_Dialogs"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility", "Win32_System_Threading", "Win32_System_Registry", "Win32_System_Diagnostics_ToolHelp", "Win32_Graphics_Dwm", "Win32_Networking_WinHttp", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Media_Audio", "Win32_UI_Controls_Dialogs"] }
 
 [build-dependencies]
 slint-build = "1.16"

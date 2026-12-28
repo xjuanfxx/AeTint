@@ -20,6 +20,10 @@
 </p>
 
 <p align="center">
+  <b>New in 0.5:</b> experimental themes for <a href="#premiere-pro-media-encoder-and-photoshop">Premiere Pro, Media Encoder and Photoshop 2026</a>.
+</p>
+
+<p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
   <a href="#included-themes">Themes</a> ·
@@ -45,7 +49,7 @@
 Open After Effects and that's it. Changed your mind? **Restore** brings back Adobe's look.
 
 > [!IMPORTANT]
-> After Effects updates replace Adobe's files with new, unthemed ones. Press **Apply theme** again after updating.
+> After Effects updates replace Adobe's files with new, unthemed ones. AeTint notices it and offers **Reapply**, which puts back the theme each version had.
 
 <details>
 <summary><b>More about installing, updating and uninstalling</b></summary>
@@ -53,8 +57,8 @@ Open After Effects and that's it. Changed your mind? **Restore** brings back Ado
 
 - AeTint installs for your user in `%LOCALAPPDATA%\Programs\AeTint`, with Start menu and desktop shortcuts.
 - It checks GitHub for new releases when it opens. When there is one, an **Update** badge appears next to the logo. Running a newer setup updates it in place.
-- Uninstall it from **Settings → Apps**. The uninstaller can restore After Effects to its original colours and, if you want, delete your settings and saved themes.
-- Prefer a portable copy? `AeTint-windows-x64.zip` has the same three files. Keep them together.
+- Uninstall it from **Settings → Apps**. The uninstaller can restore your Adobe apps to their original colours and, if you want, delete your settings and saved themes.
+- Prefer a portable copy? `AeTint-windows-x64.zip` has the same four files. Keep them together.
 </details>
 
 ## Features
@@ -76,7 +80,7 @@ Open After Effects and that's it. Changed your mind? **Restore** brings back Ado
     <td width="50%" valign="top">
       <img src="docs/app-themes.png" alt="My themes with four saved palettes">
       <h3>Save and share themes</h3>
-      Keep your palettes in <b>My themes</b> and switch with one click. Export one as an <code>.aetint</code> file: whoever gets it double-clicks it and it opens in AeTint.
+      Keep your palettes in <b>My themes</b> and switch with one click. Export one as an <code>.aetint</code> file: whoever gets it double-clicks it and it opens in AeTint. You can also import a colour scheme from VS Code, Windows Terminal or iTerm2.
     </td>
     <td width="50%" valign="top">
       <p align="center"><img src="docs/menus.png" alt="The Effect menu with the theme applied" width="56%"></p>
@@ -86,6 +90,8 @@ Open After Effects and that's it. Changed your mind? **Restore** brings back Ado
   </tr>
 </table>
 
+- **A theme per version.** Tick only the versions you want and each one keeps its own theme, menus included. The list shows which one it has, and one click loads it back.
+- **Survives updates.** When Adobe replaces the themed files, AeTint tells you, even from inside the program, and **Reapply** puts every theme back.
 - **Dark and light.** Every theme has both palettes. Switch brightness in After Effects and the menus and title bar follow. The light one is for AE 2025 and newer.
 - **Safe by design.** Originals are backed up before anything changes, and nothing is written if a file doesn't look the way AeTint expects.
 - **Light on your PC.** About 35 MB of RAM, no GPU use and ~0 % CPU in the background.
@@ -129,6 +135,26 @@ After Effects 2024 and earlier still use Adobe's older interface: most of its co
 
 Menus and the title bar belong to Windows, so they work with any version.
 
+### Premiere Pro, Media Encoder and Photoshop
+
+Experimental. They appear under **Install to** when you have them, and AeTint only touches the ones you tick.
+
+| Program | Panels | Home screen | Menus & title bar | Splash screen |
+|---|:---:|:---:|:---:|:---:|
+| Premiere Pro 2026 | ✅ tested (26.5) | ✅ tested | ✅ dark only | ✅ tested |
+| Media Encoder 2026 | ✅ tested (26.5) | ➖ | ✅ tested | ✅ tested |
+| Photoshop 2026 | ✅ tested (27.11) | ✅ tested | ✅ tested | ✅ tested |
+
+<p align="center">
+  <img src="docs/app-photoshop.png" alt="The Photoshop preview in AeTint, with the Neutral canvas switch" width="80%">
+</p>
+
+Newer versions are listed too, but nobody has tried them yet. Good to know before you apply:
+
+- **Premiere Pro** keeps its colours inside its own `.exe`, so AeTint has to change that file. The backup takes about 750 MB of disk.
+- **Media Encoder**'s `.exe` only changes if you choose a splash screen, and it loses Adobe's digital signature until you restore.
+- **Photoshop**: `Photoshop.exe` is never changed. If you edit colour, **Neutral canvas** keeps the area around your image a plain grey.
+
 ## How it works
 
 Each part of After Effects keeps its colours somewhere different, so AeTint has a way in for each one.
@@ -138,6 +164,7 @@ Each part of After Effects keeps its colours somewhere different, so AeTint has 
 | Panels, buttons, fields, lists | `dvaui.dll` — colour tables per brightness | Rewrites the numbers in place (same file size) | Until you restore |
 | Timeline: time navigator, ruler, work area, playhead, layer bars, graph editor | `AfterFXLib.dll` — the `AE-SPECTRUM-COLORTHEMES` table (~120 colours) and, up to 2024, the XML colour themes | Rewrites them in place (same file size) | Until you restore |
 | Home screen | UXP plugin `com.adobe.ccx.start` — Spectrum stylesheets | Recolours only the rules for each brightness | Until you restore |
+| Splash screen | PNG images inside Adobe's files | Replaces them with yours | Until you restore |
 | File / Edit… menus, dropdowns, title bar | Windows (Win32 menus + DWM) | `aetint_menu.dll`, loaded by the `AeTint.aex` plugin | While AE is open |
 
 <details>
@@ -176,13 +203,22 @@ If an installed AE version doesn't have the plugin, you can turn on the optional
 </details>
 
 <details>
+<summary><b>Premiere Pro, Media Encoder and Photoshop</b></summary>
+
+- **Premiere Pro** and **Media Encoder** share After Effects' interface framework. Media Encoder has its own `dvaui.dll`; Premiere carries the same tables inside `Adobe Premiere Pro.exe`.
+- **Photoshop** also has `dvaui.dll`, but most of its colours are in `Required/UIColors.txt` (about 280 named colours in four brightnesses), `AdobeOwl.dll` (frame, tabs and title bar) and `Required/UXP/host-theme.css` (UXP panels).
+- The menus are painted by the same `aetint_menu.dll`, loaded at startup by `AeTint.prm` (Premiere, Media Encoder) or `AeTint.8li` (Photoshop). It asks Media Encoder and Photoshop whether they are in a light theme, so the menus follow the change right away.
+</details>
+
+<details>
 <summary><b>Originals and safety</b></summary>
 
 AeTint always themes **from the original file**, never on top of a theme:
 
 - a clean file is used as-is and backed up to `%LOCALAPPDATA%\AeTint\originals`;
 - a file AeTint wrote is rebuilt from that backup;
-- a file themed by another tool is rebuilt from its saved original, or left alone with a clear error.
+- a file themed by another tool is rebuilt from its saved original, or left alone with a clear error;
+- a file Adobe has updated is treated as a new original.
 
 Everything is located by name, not by fixed offsets, so different builds work as long as Adobe keeps the format. Every written file is verified byte for byte.
 </details>
@@ -210,7 +246,7 @@ No. It doesn't poll: it sleeps until Windows reports that a window appeared, che
 <details>
 <summary><b>What is <code>AeTint.aex</code> in my After Effects <code>Plug-ins</code> folder?</b></summary>
 
-A tiny general plugin (AEGP) whose only job is to load `aetint_menu.dll` from AeTint's install folder when After Effects starts, so the menus are themed from the very first frame without injection or a background process. It reads the DLL's location from `%LOCALAPPDATA%\AeTint\dll_path.txt`, which AeTint updates every time it opens. **Restore** and the uninstaller remove it. It doesn't show up in *Manage Effects* because it isn't an effect.
+A tiny general plugin (AEGP) whose only job is to load `aetint_menu.dll` from AeTint's install folder when After Effects starts, so the menus are themed from the very first frame without injection or a background process. It reads the DLL's location from `%LOCALAPPDATA%\AeTint\dll_path.txt`, which AeTint updates every time it opens. **Restore** and the uninstaller remove it. It doesn't show up in *Manage Effects* because it isn't an effect. Premiere Pro and Media Encoder get the same thing as `AeTint.prm`, and Photoshop as `AeTint.8li`.
 </details>
 
 <details>
@@ -236,7 +272,7 @@ After Effects lives in `C:\Program Files`, which only administrators can write t
 <details>
 <summary><b>After Effects updated and the theme is gone</b></summary>
 
-Updates replace Adobe's files with new, unthemed ones. Open AeTint and press **Apply theme** again; it detects the new files as originals and backs them up first.
+Updates replace Adobe's files with new, unthemed ones. A message inside After Effects tells you when that happens. Close it, open AeTint and press **Reapply**: it backs up the new files and puts back the theme that version had.
 </details>
 
 <details>
@@ -248,7 +284,7 @@ The fallback watcher loads a DLL into After Effects, which some antivirus heuris
 <details>
 <summary><b>How do I undo everything?</b></summary>
 
-Press **Restore** in AeTint, or uninstall it from **Settings → Apps** with *Restore After Effects to its original colours* enabled. Both put Adobe's files back and remove the plugin.
+Press **Restore** in AeTint, or uninstall it from **Settings → Apps** with *Restore Adobe apps to their original colours* enabled. Both put Adobe's files back and remove the plugin.
 </details>
 
 ## Known limitations
@@ -257,26 +293,29 @@ Press **Restore** in AeTint, or uninstall it from **Settings → Apps** with *Re
 - Light/dark switching for menus follows AE's saved preference, so it may lag a few seconds behind the change.
 - Hand-picked timeline colours apply to the dark brightnesses only.
 - After Effects 2020: some context-menu submenus (like *Import ▸* in the Project panel) keep a dark greenish background instead of the theme.
+- Premiere Pro: the menus and title bar always use the dark palette, because Premiere doesn't say when it's in light mode.
+- Photoshop: the Libraries panel stays grey, the menus open slightly slower than without AeTint, and the splash screen keeps Adobe's artist credit and names.
 
 ## Roadmap
 
 **Next up**
 
-- [ ] **Re-apply after After Effects updates** — notice when an update replaced the themed files and offer a one-click *Reapply* (with a heads-up inside AE).
 - [ ] **Label colours** — match AE's 16 label colours to the theme, or pick them by hand.
-- [ ] **A different theme per version** — e.g. one palette for 2026 and another for 2027.
 - [ ] **Older menus** — theme the context-menu submenus that After Effects 2020 still leaves grey/green.
 
 **Later**
 
-- [ ] **Premiere Pro and Media Encoder** — they share `dvaui.dll` and Win32 menus with After Effects.
-- [ ] **Theme import from editors** — turn a VS Code or terminal colour scheme into an AeTint theme.
+- [ ] **Take Premiere Pro, Media Encoder and Photoshop out of experimental** — more versions, and the parts that still stay grey.
 - [ ] **Verify every version in a running copy** — 2021 and 2022 are checked against their files; 2019 and earlier aren't supported yet.
 
 <details>
 <summary><b>Done</b></summary>
 <br>
 
+- [x] **Premiere Pro, Media Encoder and Photoshop 2026**, experimental *(v0.5.0)*.
+- [x] **Reapply after an Adobe update**, with a notice inside the program *(v0.5.0)*.
+- [x] **A different theme per version** *(v0.5.0)*.
+- [x] **Theme import from VS Code, Windows Terminal and iTerm2** *(v0.5.0)*.
 - [x] **Light and sharp** — CPU renderer (~35 MB of RAM, no GPU), crisp at any display scaling *(v0.4.0)*.
 - [x] **After Effects 2020–2022** *(v0.4.0)*.
 - [x] **HSL colour picker, more presets and an optional watchdog** *(v0.4.0)*.
@@ -289,12 +328,13 @@ Ideas and requests are welcome in [Issues](https://github.com/xjuanfxx/AeTint/is
 ## Development
 
 ```text
-src/                 the app: colour engine, PE parsing, dvaui / AfterFXLib / UXP rewriters, installer
+src/                 the app: colour engine, PE parsing, dvaui / AfterFXLib / UXP / Photoshop rewriters, installer
 ui/app.slint         the interface
 crates/menuhook      aetint_menu.dll — menus and title bar inside After Effects
 crates/loader        aetint_loader.dll → AeTint.aex — the startup plugin
+crates/loader-pr     aetint_loader_pr.dll → AeTint.prm / AeTint.8li — the same for Premiere, Media Encoder and Photoshop
 crates/menutest      a Win32 test window with AE-like menus
-crates/setup         AeTint-Setup.exe — installer and uninstaller with the app's look
+crates/setup         AeTint-Setup.exe — installer, updater and uninstaller (Direct2D)
 ```
 
 ```bash
@@ -316,13 +356,14 @@ cargo build --release --workspace --exclude aetint_setup
 cargo build --release -p aetint_setup   # the installer embeds the files built above
 ```
 
-Everything ends up in `target\release`. Keep these three files together:
+Everything ends up in `target\release`. Keep these four files together:
 
 | File | What it is |
 |---|---|
 | `AeTint.exe` | The app |
-| `aetint_menu.dll` | Paints the menus and title bar inside After Effects |
+| `aetint_menu.dll` | Paints the menus and title bar inside the Adobe apps |
 | `aetint_loader.dll` | Installed into AE as `AeTint.aex` — loads the DLL above when AE starts |
+| `aetint_loader_pr.dll` | The same for Premiere Pro and Media Encoder (`AeTint.prm`) and Photoshop (`AeTint.8li`) |
 
 ## Credits
 
@@ -333,7 +374,7 @@ Everything ends up in `target\release`. Keep these three files together:
 - Colour maths in [OKLab / OKLCh](https://bottosson.github.io/posts/oklab/) by Björn Ottosson.
 - Thanks to everyone who reported bugs and suggested features (the HSL picker and the Tint menu & title switch came from users).
 
-AeTint is not affiliated with or endorsed by Adobe. After Effects is a trademark of Adobe Inc.
+AeTint is not affiliated with or endorsed by Adobe. After Effects, Premiere Pro, Media Encoder and Photoshop are trademarks of Adobe Inc.
 
 ## License
 

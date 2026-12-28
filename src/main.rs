@@ -13,17 +13,19 @@ mod drover;
 mod install;
 mod jsonfit;
 mod menus;
+mod photoshop;
 mod pe;
 mod remap;
 mod sound;
 mod looks;
 mod splash;
 mod dialog;
+mod editors;
 mod update;
 mod uxp;
 
 use i18n::t;
-use install::{Config, FileKind, SavedTheme, Target};
+use install::{App as Program, Config, FileKind, SavedTheme, Target};
 use remap::{Palette, ToneRef};
 use serde_json::Value;
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -115,7 +117,7 @@ fn mix_preview(a: &Preview, b: &Preview, t: f32) -> Preview {
     macro_rules! all {
         ($($f:ident),*) => { Preview { $($f: m(a.$f, b.$f)),* } };
     }
-    all!(base, panel, frame, raised, text, muted, accent, on_accent, tl_bg, grid, ruler, ruler_border, nav, work, work_edge, cti, layer, layer_sel, key_sel)
+    all!(base, panel, frame, raised, text, muted, accent, on_accent, tl_bg, grid, ruler, ruler_border, nav, work, work_edge, cti, layer, layer_sel, key_sel, canvas_grey)
 }
 
 fn show_preview(ui: &AppWindow, target: Preview) {
@@ -210,6 +212,14 @@ fn rgb_to_hsv([r, g, b]: color::Rgb) -> (f32, f32, f32) {
     (h, if max == 0.0 { 0.0 } else { d / max }, max)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    Apply,
+    Restore,
+    /// volver a poner el tema en las versiones que lo perdieron
+    Reapply,
+}
+
 struct App {
     cfg: Config,
     /// se está editando la paleta clara (Light) en vez de la oscura
@@ -217,9 +227,15 @@ struct App {
     themes: Vec<SavedTheme>,
     targets: Vec<Target>,
     status: HashMap<String, String>,
+    /// " · v26.5", aparte: en la lista se quita si no cabe
+    versions: HashMap<String, String>,
+    /// versiones que perdieron el tema por una actualización de Adobe
+    lost: Vec<String>,
+    /// el tema puesto en cada versión (para enseñarlo en la lista y cargarlo)
+    applied: std::collections::BTreeMap<String, install::AppliedTheme>,
     defaults: Value,
-    /// la última tarea (Some(true) = restaurar), para el botón "Retry" del aviso de estado
-    last_restore: Option<bool>,
+    /// la última tarea, para el botón "Retry" del aviso de estado
+    last_job: Option<Job>,
 }
 
 impl App {
@@ -231,11 +247,16 @@ impl App {
 /// El botón del aviso de estado: "Retry" tras un error, "Apply" si hay cambios sin aplicar.
 fn status_action(ui: &AppWindow, app: &App) {
     let a = if ui.get_busy() {
-        ""
-    } else if ui.get_status_error() && app.last_restore.is_some() {
-        t("Retry", "Reintentar")
+        String::new()
+    } else if ui.get_status_error() && app.last_job.is_some() {
+        t("Retry", "Reintentar").to_string()
     } else {
-        ""
+        match app.lost.as_slice() {
+            [] => String::new(),
+            // con el nombre: el aviso de al lado puede estar hablando de otra cosa
+            [one] => format!("{} {}", t("Reapply", "Reaplicar"), app.targets.iter().find(|x| x.id == *one).map_or("", |x| &x.label).replacen("After Effects", "AE", 1)),
+            _ => t("Reapply", "Reaplicar").to_string(),
+        }
     };
     ui.set_status_action(a.into());
 }
@@ -294,24 +315,31 @@ fn is_native(dark: &Palette, light: &Palette) -> bool {
     presets().into_iter().last().is_some_and(|(_, d, l)| d == *dark && l == *light)
 }
 
-/// Los menús se pintan si están activados y el tema no es el original de AE.
-fn menus_on(cfg: &Config) -> bool {
-    cfg.menus && !is_native(&cfg.palette, &cfg.light)
+/// El nombre de un tema puesto: el del preset o el de "My themes" con esos colores.
+fn theme_name(a: &install::AppliedTheme, themes: &[SavedTheme]) -> String {
+    let same = |p: &Palette, l: Option<&Palette>| *p == a.palette && (l.is_none() || a.light.is_none() || l == a.light.as_ref());
+    if let Some(x) = themes.iter().find(|x| same(&x.palette, x.light.as_ref())) {
+        return x.name.clone();
+    }
+    presets().into_iter().find(|(_, d, l)| same(d, Some(l))).map_or_else(|| t("Custom theme", "Tema propio").to_string(), |p| p.0.to_string())
 }
 
 fn idle_status() -> &'static str {
-    t("Pick your colours and press Apply. After Effects must be closed.", "Elige colores y pulsa Aplicar. After Effects debe estar cerrado.")
+    t("Pick your colours and press Apply. Adobe apps must be closed.", "Elige colores y pulsa Aplicar. Los programas de Adobe deben estar cerrados.")
 }
 
-/// Importa un archivo .aetint: lo añade a "My themes" (o reemplaza el del mismo nombre) y lo carga.
+/// Importa un tema (.aetint, o de un editor o terminal): lo añade a "My themes" (o reemplaza el del mismo nombre) y lo carga.
 fn import_file(ui: &AppWindow, app: &Rc<RefCell<App>>, changed: &dyn Fn(), path: &std::path::Path) {
-    match install::import_theme(path) {
-        Ok(t) => {
+    match install::import_themes(path) {
+        Ok(all) => {
+            let t = all[0].clone();
             {
                 let mut a = app.borrow_mut();
-                match a.themes.iter_mut().find(|x| x.name == t.name) {
-                    Some(x) => *x = t.clone(),
-                    None => a.themes.push(t.clone()),
+                for t in &all {
+                    match a.themes.iter_mut().find(|x| x.name == t.name) {
+                        Some(x) => *x = t.clone(),
+                        None => a.themes.push(t.clone()),
+                    }
                 }
                 install::save_themes(&a.themes);
                 a.cfg.palette = t.palette.clone();
@@ -344,7 +372,7 @@ fn register_theme_files() {
         use std::os::windows::process::CommandExt;
         let Ok(exe) = std::env::current_exe() else { return };
         let exe_s = exe.display().to_string();
-        if exe_s.to_lowercase().contains("\target") {
+        if exe_s.to_lowercase().contains(r"\target\") {
             return; // compilaciones de desarrollo
         }
         let cmd = format!("\"{exe_s}\" \"%1\"");
@@ -374,6 +402,8 @@ struct SplashJob {
     w: u32,
     tile: (u32, u32),
     targets: Vec<Target>,
+    /// programa que se está viendo
+    app: i32,
 }
 
 thread_local! {
@@ -394,7 +424,7 @@ fn splash_refresh(ui: &AppWindow, app: &App) {
     if ui.get_lib_tab() != 2 || w < 50.0 {
         return;
     }
-    let job = SplashJob { cfg: app.cfg.clone(), w: ((w * scale).round() as u32).clamp(200, 1600), tile: ((92.0 * scale) as u32, (64.0 * scale) as u32), targets: app.targets.clone() };
+    let job = SplashJob { cfg: app.cfg.clone(), w: ((w * scale).round() as u32).clamp(200, 1600), tile: ((92.0 * scale) as u32, (64.0 * scale) as u32), targets: app.targets.clone(), app: ui.get_preview_app() };
     SPLASH.with(|s| {
         let mut s = s.borrow_mut();
         let _ = s.get_or_insert_with(|| splash_worker(ui.as_weak())).send(job);
@@ -405,7 +435,7 @@ fn splash_worker(weak: slint::Weak<AppWindow>) -> std::sync::mpsc::Sender<Splash
     let (tx, rx) = std::sync::mpsc::channel::<SplashJob>();
     std::thread::spawn(move || {
         // lo que no cambia entre un clic y otro se guarda
-        let mut base: Option<image::RgbaImage> = None;
+        let mut bases: std::collections::HashMap<i32, Option<image::RgbaImage>> = std::collections::HashMap::new();
         let mut photo: Option<(String, Option<std::time::SystemTime>, image::DynamicImage)> = None;
         let mut art: Option<(String, image::DynamicImage)> = None;
         let mut tiles = String::new();
@@ -418,9 +448,7 @@ fn splash_worker(weak: slint::Weak<AppWindow>) -> std::sync::mpsc::Sender<Splash
             }
             let Ok(pal) = job.cfg.palette.resolve() else { continue };
             let colours = serde_json::to_string(&job.cfg.palette).unwrap_or_default();
-            if base.is_none() {
-                base = job.targets.iter().rev().find_map(install::splash_original);
-            }
+            let base = &*bases.entry(job.app).or_insert_with(|| job.targets.iter().rev().filter(|t| preview_app(t.app) == job.app).find_map(install::splash_original));
             // la imagen propia, reducida: también hace falta su miniatura cuando está elegido otro fondo
             if let Some(f) = &job.cfg.splash_file {
                 let time = std::fs::metadata(f).and_then(|m| m.modified()).ok();
@@ -443,7 +471,7 @@ fn splash_worker(weak: slint::Weak<AppWindow>) -> std::sync::mpsc::Sender<Splash
                     });
                 }
             }
-            if let Some(base) = &base {
+            if let Some(base) = base {
                 let spec = job.cfg.splash.clone().unwrap_or_default();
                 let img = if spec.starts_with("art:") {
                     let key = format!("{spec}{colours}");
@@ -466,10 +494,14 @@ fn splash_worker(weak: slint::Weak<AppWindow>) -> std::sync::mpsc::Sender<Splash
                     }
                     i => i,
                 };
-                let px = to_pixels(&splash::preview(base, img, &pal, job.cfg.style(), job.cfg.splash_focus, job.w));
+                let mut view = splash::preview(base, img, &pal, job.cfg.style(), job.cfg.splash_focus, job.w);
+                if img.is_some() && job.app == preview_app(install::App::Photoshop) {
+                    splash::blend_credits(&mut view, &pal);
+                }
+                let px = to_pixels(&view);
                 let _ = weak.upgrade_in_event_loop(move |ui| ui.set_splash_view(slint::Image::from_rgba8(px)));
                 // miniatura de cada diseño con esta misma imagen
-                let key = format!("{pic}{}{:?}{:?}", job.cfg.splash_duo, job.cfg.splash_focus, job.tile);
+                let key = format!("{}{pic}{}{:?}{:?}", job.app, job.cfg.splash_duo, job.cfg.splash_focus, job.tile);
                 if let (Some(img), true) = (img, looks != key) {
                     looks = key;
                     let small = img.thumbnail(520, 520);
@@ -584,6 +616,16 @@ fn set_rows<T: Clone + PartialEq + 'static>(cur: ModelRc<T>, rows: Vec<T>, repla
     replace(ModelRc::new(VecModel::from(rows)));
 }
 
+/// Número de cada programa en la vista previa (`preview-app` en app.slint).
+fn preview_app(a: install::App) -> i32 {
+    match a {
+        install::App::AfterEffects => 0,
+        install::App::Premiere => 1,
+        install::App::Photoshop => 2,
+        install::App::MediaEncoder => 3,
+    }
+}
+
 fn refresh(ui: &AppWindow, app: &App) {
     let editing = if app.edit_light { &app.cfg.light } else { &app.cfg.palette };
     let Ok(pal) = editing.resolve() else { return };
@@ -613,6 +655,7 @@ fn refresh(ui: &AppWindow, app: &App) {
         layer: slint_color(get("tl-layer-bar-norm-grad-start", pal.frame)),
         layer_sel: slint_color(get("tl-layer-bar-sel-grad-start", pal.frame)),
         key_sel: slint_color(pal.accent),
+        canvas_grey: slint_color(photoshop::neutral(pal.base)),
     });
 
     let rows: Vec<ColorEntry> = PALETTE_ROWS
@@ -675,12 +718,37 @@ fn refresh(ui: &AppWindow, app: &App) {
         .rev()
         .map(|t| TargetItem {
             id: t.id.clone().into(),
-            label: t.label.replacen("After Effects", "AE", 1).into(),
+            label: t.label.replacen("After Effects", "AE", 1).replacen("Premiere Pro", "Premiere", 1).replacen("Media Encoder", "Encoder", 1).into(),
             status: app.status.get(&t.id).cloned().unwrap_or_else(|| i18n::t("Checking…", "Comprobando…").into()).into(),
+            version: app.versions.get(&t.id).cloned().unwrap_or_default().into(),
             selected: app.cfg.selected.contains(&t.id),
+            lost: app.lost.contains(&t.id),
+            themed: app.applied.contains_key(&t.id) && !app.lost.contains(&t.id),
+            panel: app.applied.get(&t.id).and_then(|a| color::parse_hex(&a.palette.panel)).map(slint_color).unwrap_or_default(),
+            accent: app.applied.get(&t.id).and_then(|a| color::parse_hex(&a.palette.accent)).map(slint_color).unwrap_or_default(),
         })
         .collect();
     ui.set_targets(ModelRc::new(VecModel::from(ts)));
+    // pestañas de la vista previa: los programas instalados
+    let tabs: Vec<(i32, &str)> = [(install::App::AfterEffects, "AFTER EFFECTS"), (install::App::Premiere, "PREMIERE"), (install::App::Photoshop, "PHOTOSHOP"), (install::App::MediaEncoder, "ENCODER")]
+        .into_iter()
+        .filter(|(a, _)| app.targets.iter().any(|t| t.app == *a))
+        .map(|(a, n)| (preview_app(a), n))
+        .collect();
+    if !tabs.iter().any(|t| t.0 == ui.get_preview_app()) {
+        ui.set_preview_app(tabs.first().map_or(0, |t| t.0));
+    }
+    set_rows(ui.get_preview_apps(), tabs.iter().map(|t| t.0).collect(), |m| ui.set_preview_apps(m));
+    set_rows(ui.get_preview_names(), tabs.iter().map(|t| t.1.into()).collect::<Vec<slint::SharedString>>(), |m| ui.set_preview_names(m));
+    let picked: Vec<&Target> = app.targets.iter().filter(|t| app.cfg.selected.contains(&t.id)).collect();
+    ui.set_backup_note(
+        match picked.iter().find_map(|t| t.big_backup()) {
+            Some(b) => tr!("Experimental · Premiere backup: {} MB", "Experimental · copia de Premiere: {} MB", b >> 20),
+            None if picked.iter().any(|t| t.app != Program::AfterEffects) => t("Experimental outside After Effects", "Experimental fuera de After Effects").to_string(),
+            None => String::new(),
+        }
+        .into(),
+    );
     status_action(ui, app);
     splash_refresh(ui, app);
 }
@@ -694,11 +762,23 @@ fn scan_status(ui: &AppWindow, targets: Vec<Target>) {
         for t in &targets {
             let mut themed = 0;
             let mut foreign = false;
+            let mut lost = false;
             let mut ver = String::new();
-            for f in [FileKind::Dvaui, FileKind::AeLib] {
+            let files = t.main_files();
+            // Premiere: 745 MB que no hace falta leer si nunca se le puso tema o sigue siendo el nuestro
+            let quick = t.app == Program::Premiere && (t.untouched(&st) || !st.applied.contains_key(&t.id));
+            if t.app != Program::AfterEffects {
+                ver = install::exe_version(&t.version_file()).unwrap_or_default();
+            }
+            if quick && t.untouched(&st) {
+                themed = files.len();
+            }
+            for &f in files.iter().filter(|_| !quick) {
                 let Ok(b) = std::fs::read(t.file(f)) else { continue };
-                if st.written.get(&format!("{}/{}", t.id, f.name())) == Some(&install::sha(&b)) {
+                if st.written.get(&install::key(t, f)) == Some(&install::sha(&b)) {
                     themed += 1;
+                } else if install::lost_theme(t, f, &b, &st) {
+                    lost = true;
                 } else if f == FileKind::Dvaui && dvaui::Dvaui::open(&b).is_err() {
                     foreign = true;
                 }
@@ -715,22 +795,41 @@ fn scan_status(ui: &AppWindow, targets: Vec<Target>) {
                 }
             }
             let s = match (themed, foreign) {
+                _ if lost => i18n::t("Updated by Adobe", "Actualizado por Adobe"),
                 // cortos: caben en la tarjeta con la ventana en su tamaño normal
-                (2, _) => i18n::t("Themed", "Con tema"),
+                (n, _) if n == files.len() => i18n::t("Themed", "Con tema"),
                 (1, _) => i18n::t("Partly themed", "Tema parcial"),
                 (_, true) => i18n::t("Other app's theme", "Tema de otro programa"),
                 _ => i18n::t("Original", "Original"),
             };
             // la versión, solo mayor.menor ("26.5.3.9" → "26.5")
             let short: Vec<&str> = ver.split('.').take(2).collect();
-            out.push((t.id.clone(), if ver.is_empty() { s.to_string() } else { format!("{s} · v{}", short.join(".")) }));
+            out.push((t.id.clone(), s.to_string(), if ver.is_empty() { String::new() } else { format!(" · v{}", short.join(".")) }, themed == files.len(), lost));
         }
         let _ = weak.upgrade_in_event_loop(move |ui| {
             APP.with(|a| {
                 if let Some(app) = a.borrow().as_ref() {
                     let mut app = app.borrow_mut();
-                    for (id, s) in out {
+                    app.lost.clear();
+                    app.applied.clear();
+                    for (id, s, ver, themed, lost) in out {
+                        let mut s = s;
+                        if let Some(a) = st.applied.get(&id).filter(|_| themed || lost) {
+                            if themed {
+                                s = theme_name(a, &app.themes);
+                            }
+                            app.applied.insert(id.clone(), a.clone());
+                        }
+                        if lost {
+                            app.lost.push(id.clone());
+                        }
+                        app.versions.insert(id.clone(), ver);
                         app.status.insert(id, s);
+                    }
+                    if !app.lost.is_empty() && !ui.get_busy() && !ui.get_status_error() {
+                        let names: Vec<&str> = app.targets.iter().filter(|t| app.lost.contains(&t.id)).map(|t| t.label.as_str()).collect();
+                        ui.set_status(tr!("Adobe updated {}, so its theme is gone.", "Adobe actualizó {} y se perdió el tema.", names.join(", ")).into());
+                        ui.set_status_ok(false);
                     }
                     refresh(&ui, &app);
                 }
@@ -743,10 +842,11 @@ thread_local! {
     static APP: RefCell<Option<Rc<RefCell<App>>>> = const { RefCell::new(None) };
 }
 
-fn run_job(ui: &AppWindow, app: &Rc<RefCell<App>>, restore: bool) {
+fn run_job(ui: &AppWindow, app: &Rc<RefCell<App>>, job: Job) {
     let (targets, cfg) = {
         let a = app.borrow();
-        (a.selected(), a.cfg.clone())
+        let targets = if job == Job::Reapply { a.targets.iter().filter(|t| a.lost.contains(&t.id)).cloned().collect() } else { a.selected() };
+        (targets, a.cfg.clone())
     };
     if targets.is_empty() {
         ui.set_status(t("Tick at least one installation.", "Marca al menos una instalación.").into());
@@ -754,18 +854,26 @@ fn run_job(ui: &AppWindow, app: &Rc<RefCell<App>>, restore: bool) {
         ui.set_status_ok(false);
         return;
     }
-    app.borrow_mut().last_restore = Some(restore);
+    app.borrow_mut().last_job = Some(job);
     ui.set_busy(true);
     ui.set_status_action("".into());
     ui.set_status_error(false);
     ui.set_status_ok(false);
-    ui.set_status(if restore { t("Restoring…", "Restaurando…") } else { t("Applying…", "Aplicando…") }.into());
+    ui.set_status(if job == Job::Restore { t("Restoring…", "Restaurando…") } else { t("Applying…", "Aplicando…") }.into());
     let weak = ui.as_weak();
     let all = app.borrow().targets.clone();
     let names: Vec<String> = targets.iter().map(|t| t.label.clone()).collect();
-    install::log_event(&format!("{} → {}", if restore { "Restore" } else { "Apply" }, names.join(", ")));
+    install::log_event(&format!("{} → {}", match job { Job::Restore => "Restore", Job::Apply => "Apply", Job::Reapply => "Reapply" }, names.join(", ")));
     std::thread::spawn(move || {
-        let r = if restore { install::restore(&targets) } else { install::apply(&targets, &cfg) };
+        let r = match job {
+            Job::Restore => install::restore(&targets),
+            Job::Apply => install::apply(&targets, &cfg),
+            Job::Reapply => install::reapply(&targets, &cfg),
+        };
+        // los menús de cada versión siguen a lo que tiene puesto
+        if r.is_ok() && cfg.menus {
+            let _ = menus::write_colors(&cfg);
+        }
         match &r {
             Ok(m) => install::log_event(&format!("  ok: {m}")),
             Err(e) => install::log_event(&format!("  ERROR: {e}")),
@@ -863,11 +971,13 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.global::<Ui>().set_es(i18n::es());
     let targets = install::find_targets();
     if cfg.selected.is_empty() {
-        cfg.selected = targets.iter().map(|t| t.id.clone()).collect();
+        // Premiere, Media Encoder y Photoshop son experimentales: los marca el usuario
+        cfg.selected = targets.iter().filter(|t| t.app == Program::AfterEffects).map(|t| t.id.clone()).collect();
     }
     // AeTint abre con el tema que tiene instalado After Effects (la primera versión marcada)
     {
-        let first = targets.iter().find(|t| cfg.selected.contains(&t.id));
+        let picked = || targets.iter().filter(|t| cfg.selected.contains(&t.id));
+        let first = picked().find(|t| t.app == Program::AfterEffects).or_else(|| picked().next());
         match first.map(install::installed_theme) {
             Some(install::Installed::Ours(a)) => {
                 cfg.palette = a.palette;
@@ -892,8 +1002,11 @@ fn main() -> Result<(), slint::PlatformError> {
         edit_light: false,
         targets: targets.clone(),
         status: HashMap::new(),
+        versions: HashMap::new(),
+        lost: Vec::new(),
+        applied: Default::default(),
         defaults: serde_json::from_str(AE_DEFAULTS).unwrap_or(Value::Null),
-        last_restore: None,
+        last_job: None,
     }));
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
@@ -1047,7 +1160,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let a = app.borrow();
             install::save_config(&a.cfg);
             if a.cfg.menus {
-                let _ = menus::write_colors(&a.cfg.palette, &a.cfg.light, menus_on(&a.cfg));
+                let _ = menus::write_colors(&a.cfg);
             }
             if let Some(ui) = weak.upgrade() {
                 refresh(&ui, &a);
@@ -1124,10 +1237,14 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     ui.on_toggle_target({
-        let (app, changed) = (app.clone(), changed.clone());
+        let (app, changed, weak) = (app.clone(), changed.clone(), ui.as_weak());
         move |id, on| {
             let mut a = app.borrow_mut();
             let id = id.to_string();
+            // al marcar un programa, la vista previa pasa a él
+            if let (true, Some(t), Some(ui)) = (on, a.targets.iter().find(|t| t.id == id), weak.upgrade()) {
+                ui.set_preview_app(preview_app(t.app));
+            }
             a.cfg.selected.retain(|x| *x != id);
             if on {
                 a.cfg.selected.push(id);
@@ -1136,14 +1253,49 @@ fn main() -> Result<(), slint::PlatformError> {
             changed();
         }
     });
+    // el tema que tiene puesto una versión: se carga para cambiarlo solo en ella
+    ui.on_load_target({
+        let (app, changed, weak) = (app.clone(), changed.clone(), ui.as_weak());
+        move |id| {
+            let id = id.to_string();
+            let label = {
+                let mut a = app.borrow_mut();
+                let Some(th) = a.applied.get(&id).cloned() else { return };
+                a.cfg = th.config(&a.cfg);
+                a.cfg.selected = vec![id.clone()];
+                a.targets.iter().find(|t| t.id == id).map(|t| t.label.replacen("After Effects", "AE", 1)).unwrap_or_default()
+            };
+            fade_next();
+            changed();
+            if let Some(ui) = weak.upgrade() {
+                splash_ui(&ui, &app.borrow());
+                ui.set_status(tr!("{}'s theme loaded. Only that version is ticked.", "Tema de {} cargado. Solo queda marcada esa versión.", label).into());
+                ui.set_status_error(false);
+                ui.set_status_ok(false);
+            }
+        }
+    });
+    ui.set_neutral_canvas(app.borrow().cfg.neutral_canvas);
+    ui.on_toggle_neutral_canvas({
+        let (app, weak) = (app.clone(), ui.as_weak());
+        move |on| {
+            app.borrow_mut().cfg.neutral_canvas = on;
+            install::save_config(&app.borrow().cfg);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_neutral_canvas(on);
+                ui.set_status(t("Saved. Press Apply theme to see it in Photoshop.", "Guardado. Pulsa Aplicar tema para verlo en Photoshop.").into());
+                ui.set_status_error(false);
+                ui.set_status_ok(false);
+            }
+        }
+    });
     ui.on_toggle_menus({
         let (app, changed, weak) = (app.clone(), changed.clone(), ui.as_weak());
         move |on| {
             app.borrow_mut().cfg.menus = on;
-            let (pal, light) = (app.borrow().cfg.palette.clone(), app.borrow().cfg.light.clone());
             // el vigilante solo hace falta si alguna versión de AE no tiene el plugin AeTint.aex
             let need_watcher = on && app.borrow().cfg.watcher;
-            let r = menus::write_colors(&pal, &light, on && !is_native(&pal, &light)).and_then(|_| if need_watcher { menus::start_watcher() } else { Ok(()) });
+            let r = menus::write_colors(&app.borrow().cfg).and_then(|_| if need_watcher { menus::start_watcher() } else { Ok(()) });
             // menús desactivados: el vigilante ya no tiene nada que hacer
             if !on {
                 menus::stop_watcher();
@@ -1211,7 +1363,7 @@ fn main() -> Result<(), slint::PlatformError> {
             install::save_config(&a.cfg);
             if let Some(ui) = weak.upgrade() {
                 splash_ui(&ui, &a);
-                ui.set_status(t("Splash set. Press Apply theme to put it in After Effects.", "Splash elegido. Pulsa Aplicar tema para ponerlo en After Effects.").into());
+                ui.set_status(t("Splash set. Press Apply theme to put it in the ticked programs.", "Splash elegido. Pulsa Aplicar tema para ponerlo en los programas marcados.").into());
                 ui.set_status_error(false);
                 ui.set_status_ok(true);
             }
@@ -1290,7 +1442,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let (app, weak) = (app.clone(), ui.as_weak());
         move || {
             if let Some(ui) = weak.upgrade() {
-                run_job(&ui, &app, false);
+                run_job(&ui, &app, Job::Apply);
             }
         }
     });
@@ -1298,7 +1450,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let (app, weak) = (app.clone(), ui.as_weak());
         move || {
             if let Some(ui) = weak.upgrade() {
-                run_job(&ui, &app, true);
+                run_job(&ui, &app, Job::Restore);
             }
         }
     });
@@ -1316,10 +1468,10 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             if let Some(ui) = weak.upgrade() {
                 if ui.get_status_error() {
-                    let again = app.borrow().last_restore.unwrap_or(false);
+                    let again = app.borrow().last_job.unwrap_or(Job::Apply);
                     run_job(&ui, &app, again);
                 } else {
-                    run_job(&ui, &app, false);
+                    run_job(&ui, &app, Job::Reapply);
                 }
             }
         }
@@ -1395,7 +1547,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let weak = ui.as_weak();
             ui.window().on_winit_window_event(move |w, ev| {
                 if let winit::event::WindowEvent::Resized(size) = ev {
-                    let tall = size.height as f32 / w.scale_factor() >= 799.5;
+                    let tall = size.height as f32 / w.scale_factor() >= 810.0;
                     let weak = weak.clone();
                     slint::Timer::single_shot(std::time::Duration::from_millis(0), move || {
                         if let Some(ui) = weak.upgrade() {
@@ -1535,7 +1687,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let (app, changed, weak) = (app.clone(), changed.clone(), ui.as_weak());
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            if let Some(p) = dialog::open(t("Import theme", "Importar tema"), &[(t("AeTint theme", "Tema de AeTint"), "*.aetint")]) {
+            if let Some(p) = dialog::open(t("Import theme", "Importar tema"), &[
+                (t("All themes", "Todos los temas"), "*.aetint;*.json;*.jsonc;*.itermcolors"),
+                (t("AeTint theme", "Tema de AeTint"), "*.aetint"),
+                (t("VS Code or Windows Terminal", "VS Code o Windows Terminal"), "*.json;*.jsonc"),
+                ("iTerm2", "*.itermcolors"),
+            ]) {
                 import_file(&ui, &app, &*changed, &p);
             }
         }
@@ -1575,7 +1732,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     a.cfg.splash_focus = None;
                     install::save_config(&a.cfg);
                     splash_ui(&ui, &a);
-                    ui.set_status(t("Splash image set. Press Apply theme to put it in After Effects.", "Imagen de inicio elegida. Pulsa Aplicar tema para ponerla en After Effects.").into());
+                    ui.set_status(t("Splash image set. Press Apply theme to put it in the ticked programs.", "Imagen de inicio elegida. Pulsa Aplicar tema para ponerla en los programas marcados.").into());
                     ui.set_status_error(false);
                     ui.set_status_ok(true);
                 }
@@ -1658,7 +1815,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     ui.set_sounds(app.borrow().cfg.sounds);
     if app.borrow().cfg.menus {
-        let _ = menus::write_colors(&app.borrow().cfg.palette, &app.borrow().cfg.light, menus_on(&app.borrow().cfg));
+        let _ = menus::write_colors(&app.borrow().cfg);
         if app.borrow().cfg.watcher {
             let _ = menus::start_watcher();
         }

@@ -38,7 +38,7 @@ jobs:
         run: |
           $out = "dist/AeTint"
           New-Item -ItemType Directory -Force $out | Out-Null
-          foreach ($f in "AeTint.exe", "aetint_menu.dll", "aetint_loader.dll") {
+          foreach ($f in "AeTint.exe", "aetint_menu.dll", "aetint_loader.dll", "aetint_loader_pr.dll") {
             Copy-Item "target/release/$f" $out
           }
           Copy-Item README.md, LICENSE $out

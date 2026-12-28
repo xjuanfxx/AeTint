@@ -6,6 +6,10 @@
 //! Se escribe en los tres PNG de AfterFXLib.dll ("AE_SPLASH", "AE_SPLASH_AT_3TO2X" y "AE_SPLASH_AT_2X") en su
 //! sitio, sin cambiar el tamaño del archivo: se comprime y el hueco que sobra se rellena con un bloque PNG que
 //! los lectores ignoran (si no cabe a todo color, a 256 colores). "Restaurar" lo deshace con el resto del archivo.
+//!
+//! Premiere (PNG sueltos), Media Encoder (recursos del .exe) y Photoshop (dentro de sus archivos de iconos) tienen el
+//! mismo splash, con las mismas medidas. Ahí los huecos son pequeños (275 KB en Media Encoder: una foto salía a manchas),
+//! así que la imagen va entera y sin pérdida en un sitio nuevo (ver `rebuild`).
 
 use crate::color::{self, Rgb};
 use crate::pe::Resource;
@@ -395,6 +399,10 @@ impl Style {
 
     pub fn from_id(id: &str) -> Style {
         Style::ALL.iter().find(|s| s.1 == id).map_or(Style::Fade, |s| s.0)
+    }
+
+    pub fn id(self) -> &'static str {
+        Style::ALL[self.index()].1
     }
 
     pub fn index(self) -> usize {
@@ -971,30 +979,213 @@ fn pad(png_bytes: Vec<u8>, len: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Medidas del splash de 2025 en adelante, a 1×, 1.5× y 2×.
+const SIZES: [(u32, u32); 3] = [(766, 516), (1149, 774), (1532, 1032)];
+
+/// Dónde están los splash (posición y tamaño de cada PNG) en un archivo de Premiere, Media Encoder o Photoshop: un
+/// PNG suelto, un ejecutable con recursos o un paquete de iconos.
+pub fn slots(b: &[u8]) -> Vec<(usize, usize)> {
+    if b.starts_with(b"MZ") {
+        return exe_slots(b).iter().map(|r| (r.off, r.size)).collect();
+    }
+    png_slots(b)
+}
+
+fn png_slots(b: &[u8]) -> Vec<(usize, usize)> {
+    let is_splash = |b: &[u8]| png_size(b).is_some_and(|s| SIZES.contains(&s));
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(n) = b[i..].windows(8).position(|w| w == b"\x89PNG\r\n\x1a\n") {
+        i += n;
+        if is_splash(&b[i..]) {
+            if let Some(len) = png_len(&b[i..]) {
+                out.push((i, len));
+                i += len;
+                continue;
+            }
+        }
+        i += 8;
+    }
+    out
+}
+
+/// Los recursos con el splash de un ejecutable.
+fn exe_slots(b: &[u8]) -> Vec<Resource> {
+    let Ok(pe) = crate::pe::Pe::parse(b) else { return Vec::new() };
+    // los de la versión beta van aparte, con las mismas medidas
+    let beta = |r: &Resource| matches!(r.path.get(1), Some(crate::pe::ResKey::Name(n)) if n.contains("BETA"));
+    let is_splash = |b: &[u8]| png_size(b).is_some_and(|s| SIZES.contains(&s));
+    pe.resources(b).into_iter().filter(|r| !beta(r) && b.get(r.off..r.off + r.size).is_some_and(is_splash)).collect()
+}
+
+/// Photoshop escribe los nombres de su equipo sobre un recuadro liso (`SplashBoxFill`, el color de los paneles) que no
+/// admite transparencia. La imagen se va fundiendo con ese color hacia el recuadro, y así no se le ve el borde.
+pub fn blend_credits(img: &mut RgbaImage, pal: &Pal) {
+    // dónde lo pone, en la imagen de 766 × 516
+    const BOX: (f32, f32, f32, f32) = (40.0, 282.0, 296.0, 437.0);
+    const FADE: f32 = 46.0;
+    let k = img.width() as f32 / 766.0;
+    let fill = to8(pal.panel);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        let (px, py) = ((x as f32 + 0.5) / k, (y as f32 + 0.5) / k);
+        let (dx, dy) = ((BOX.0 - px).max(px - BOX.2).max(0.0), (BOX.1 - py).max(py - BOX.3).max(0.0));
+        let a = 1.0 - smoother(((dx * dx + dy * dy).sqrt() / FADE).min(1.0));
+        // fuera de la tarjeta (la sombra de alrededor) no se toca
+        if a > 0.0 && p[3] == 255 {
+            let v = over([p[0] as f32, p[1] as f32, p[2] as f32], fill, a);
+            let d = if a < 1.0 { dither(x, y) } else { 0.0 };
+            for i in 0..3 {
+                p[i] = (v[i] + d).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// El archivo `b` (original) con el splash nuevo, sin pérdida: un PNG suelto se cambia entero; en un ejecutable las
+/// imágenes van en una sección nueva; en un paquete de iconos de Photoshop, al final (hay que decírselo a su índice con
+/// `link_index`).
+pub fn rebuild(b: &[u8], img: &DynamicImage, pal: &Pal, style: Style, focus: Option<(f32, f32)>) -> Result<Vec<u8>, String> {
+    let slots = slots(b);
+    let make = |&(off, size): &(usize, usize)| -> Result<Vec<u8>, String> {
+        let orig = image::load_from_memory(&b[off..off + size]).map_err(|e| format!("splash: {e}"))?.to_rgba8();
+        let mut pic = compose(&orig, img, pal, style, focus).0;
+        // un paquete de iconos: es Photoshop
+        if off > 0 && !b.starts_with(b"MZ") {
+            blend_credits(&mut pic, pal);
+        }
+        let png = encode_rgba(&pic)?;
+        let len = png.len() + 12;
+        // con el bloque "atPd", que lo marca como nuestro
+        pad(png, len).ok_or_else(|| "splash".to_string())
+    };
+    let mut made: Vec<Vec<u8>> = std::thread::scope(|sc| {
+        let jobs: Vec<_> = slots.iter().map(|s| sc.spawn(|| make(s))).collect();
+        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("splash".into()))).collect::<Result<_, _>>()
+    })?;
+    if b.starts_with(b"MZ") {
+        let data: Vec<_> = exe_slots(b).into_iter().zip(made).collect();
+        let mut out = match crate::pe::replace_resources(b, &data) {
+            Some(out) => out,
+            // un ejecutable con otra forma: en el hueco de siempre
+            None => {
+                let mut out = b.to_vec();
+                apply_at(&mut out, &slots, img, pal, style, focus)?;
+                out
+            }
+        };
+        crate::pe::fix_checksum(&mut out);
+        return Ok(out);
+    }
+    let Some(png) = made.pop() else { return Err("splash".into()) };
+    if slots[0].0 == 0 {
+        return Ok(png);
+    }
+    let mut out = b.to_vec();
+    out.extend(png);
+    Ok(out)
+}
+
+/// Índice de los paquetes de iconos de Photoshop (IconResources.idx): fichas de 368 bytes con el nombre y, para cada
+/// paquete (normal y alta resolución), dónde empieza su PNG y cuánto ocupa.
+const ENTRY: usize = 368;
+const NAME: &[u8] = b"SplashBackground\0";
+/// (posición, tamaño) dentro de la ficha: PSIconsLowRes.dat y PSIconsHighRes.dat
+const PACKS: [(usize, usize); 2] = [(112, 240), (144, 272)];
+
+fn index_entry(b: &[u8]) -> Option<usize> {
+    let i = b.windows(NAME.len()).position(|w| w == NAME)?;
+    (b.starts_with(b"Photoshop Icon Resource Index") && i + ENTRY <= b.len()).then_some(i)
+}
+
+pub fn is_index(b: &[u8]) -> bool {
+    index_entry(b).is_some()
+}
+
+/// ¿El índice ya apunta a nuestro splash? El nuestro va detrás de todos los demás iconos; el de Adobe, por el medio.
+pub fn index_moved(b: &[u8]) -> bool {
+    let Some(at) = index_entry(b) else { return false };
+    let rec = |i: usize| crate::pe::u32le(b, i + PACKS[0].0);
+    let last = (at % ENTRY..=b.len() - ENTRY).step_by(ENTRY).filter(|i| *i != at && b[*i].is_ascii_alphabetic()).map(rec)
+        // la cabecera del archivo cae en el mismo paso: ahí hay letras, no posiciones
+        .filter(|o| *o < 1 << 28).max();
+    last.is_some_and(|l| rec(at) > l)
+}
+
+/// El índice con el splash al final de cada paquete.
+pub fn link_index(b: &[u8], packs: [&[u8]; 2]) -> Option<Vec<u8>> {
+    let at = index_entry(b)?;
+    let mut out = b.to_vec();
+    for (p, (o, n)) in packs.iter().zip(PACKS) {
+        let (off, len) = *png_slots(p).last()?;
+        out[at + o..at + o + 4].copy_from_slice(&(off as u32).to_le_bytes());
+        out[at + n..at + n + 4].copy_from_slice(&(len as u32).to_le_bytes());
+    }
+    Some(out)
+}
+
+/// ¿El mismo índice, salvo dónde está el splash?
+pub fn same_index(a: &[u8], b: &[u8]) -> bool {
+    let Some(at) = index_entry(b).filter(|_| a.len() == b.len()) else { return false };
+    let ours = |i: usize| PACKS.iter().any(|(o, n)| (at + o..at + o + 4).contains(&i) || (at + n..at + n + 4).contains(&i));
+    a.iter().zip(b).enumerate().all(|(i, (x, y))| x == y || ours(i))
+}
+
+/// Lo que ocupa el PNG que empieza en `b`, hasta el final de su bloque IEND.
+fn png_len(b: &[u8]) -> Option<usize> {
+    let mut i = 8;
+    loop {
+        let n = u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize;
+        let end = b.get(i + 4..i + 8)? == b"IEND";
+        i = i.checked_add(n + 12).filter(|i| *i <= b.len())?;
+        if end {
+            return Some(i);
+        }
+    }
+}
+
+/// ¿Alguno de los splash de este archivo lo escribió AeTint? (llevan su bloque de relleno)
+pub fn is_ours(b: &[u8]) -> bool {
+    slots(b).iter().any(|(o, n)| {
+        let (b, mut i) = (&b[*o..o + n], 8);
+        while let Some(h) = b.get(i..i + 8) {
+            if &h[4..] == b"atPd" {
+                return true;
+            }
+            i += u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as usize + 12;
+        }
+        false
+    })
+}
+
 /// Escribe la imagen en los tres splash de `b` (una copia de AfterFXLib.dll, con los splash originales).
 /// `res`: sus recursos. `pal`: la paleta para el panel y el logo.
 pub fn apply(b: &mut [u8], res: &[Resource], img: &DynamicImage, pal: &Pal, style: Style, focus: Option<(f32, f32)>) -> Result<usize, String> {
-    let slots: Vec<(&str, &Resource)> = NAMES.iter().filter_map(|n| Some((*n, res.iter().find(|r| r.is("PNG", n))?))).collect();
+    let slots: Vec<(usize, usize)> = NAMES.iter().filter_map(|n| res.iter().find(|r| r.is("PNG", n))).map(|r| (r.off, r.size)).collect();
+    apply_at(b, &slots, img, pal, style, focus)
+}
+
+/// Lo mismo, en los PNG de `slots`.
+pub fn apply_at(b: &mut [u8], slots: &[(usize, usize)], img: &DynamicImage, pal: &Pal, style: Style, focus: Option<(f32, f32)>) -> Result<usize, String> {
     let src: &[u8] = b;
     // los tres tamaños a la vez
     let done: Vec<Result<Vec<u8>, String>> = std::thread::scope(|sc| {
         let jobs: Vec<_> = slots
             .iter()
-            .map(|(name, r)| {
+            .map(|&(off, size)| {
                 sc.spawn(move || {
-                    let slot = &src[r.off..r.off + r.size];
-                    png_size(slot).ok_or_else(|| tr!("{} isn't a PNG", "{} no es un PNG", name))?;
-                    let orig = image::load_from_memory(slot).map_err(|e| format!("{name}: {e}"))?.to_rgba8();
+                    let slot = &src[off..off + size];
+                    png_size(slot).ok_or_else(|| tr!("{} isn't a PNG", "{} no es un PNG", "splash"))?;
+                    let orig = image::load_from_memory(slot).map_err(|e| format!("splash: {e}"))?.to_rgba8();
                     let (pic, soft) = compose(&orig, img, pal, style, focus);
-                    encode_fit(&pic, &soft, r.size).map(|x| x.0).map_err(|e| format!("{name}: {e}"))
+                    encode_fit(&pic, &soft, size).map(|x| x.0).map_err(|e| format!("splash: {e}"))
                 })
             })
             .collect();
         jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Err("splash".into()))).collect()
     });
     let mut n = 0;
-    for ((_, r), bytes) in slots.iter().zip(done) {
-        b[r.off..r.off + r.size].copy_from_slice(&bytes?);
+    for (&(off, size), bytes) in slots.iter().zip(done) {
+        b[off..off + size].copy_from_slice(&bytes?);
         n += 1;
     }
     Ok(n)
@@ -1005,6 +1196,12 @@ pub fn original(lib: &[u8]) -> Option<RgbaImage> {
     let res = crate::pe::Pe::parse(lib).ok()?.resources(lib);
     let r = NAMES.iter().rev().skip(1).find_map(|n| res.iter().find(|r| r.is("PNG", n)))?;
     Some(image::load_from_memory(&lib[r.off..r.off + r.size]).ok()?.to_rgba8())
+}
+
+/// El splash más grande de un archivo de los otros programas.
+pub fn original_at(b: &[u8]) -> Option<RgbaImage> {
+    let (o, n) = slots(b).into_iter().max_by_key(|(o, _)| png_size(&b[*o..]))?;
+    Some(image::load_from_memory(&b[o..o + n]).ok()?.to_rgba8())
 }
 
 /// Cómo quedará el splash, a `w` píxeles de ancho.
@@ -1210,6 +1407,47 @@ mod tests {
         let t = 0.16 + 0.84 * smoother((0.415 - 0.30) / 0.42);
         let c = over(to8(pal.panel), [255.0; 3], t).map(|v| v / 255.0);
         assert!(color::contrast(c, [1.0; 3]) > 4.5, "full {t}");
+    }
+
+    /// El índice de iconos de Photoshop: se nota cuándo apunta a un splash nuestro, y solo cambian esos campos.
+    #[test]
+    fn photoshop_index() {
+        let mut idx = b"Photoshop Icon Resource Index 1.0\n".to_vec();
+        for n in ["Low", "High", "XLow", "XHigh"] {
+            let mut line = format!("PSIcons{n}Res.dat").into_bytes();
+            line.resize(127, 0);
+            line.push(b'\n');
+            idx.extend(line);
+        }
+        for (k, name) in ["First", "SplashBackground", "Last"].iter().enumerate() {
+            let mut rec = vec![0u8; ENTRY];
+            rec[..name.len()].copy_from_slice(name.as_bytes());
+            for (o, n) in PACKS {
+                rec[o..o + 4].copy_from_slice(&(100 * k as u32 + 4).to_le_bytes());
+                rec[n..n + 4].copy_from_slice(&90u32.to_le_bytes());
+            }
+            idx.extend(rec);
+        }
+        assert!(is_index(&idx) && !index_moved(&idx));
+        let png = encode_rgba(&RgbaImage::new(766, 516)).unwrap();
+        let mut pack = vec![0u8; 5000];
+        pack.extend(&png);
+        let new = link_index(&idx, [&pack, &pack]).unwrap();
+        assert!(index_moved(&new) && same_index(&new, &idx) && new != idx);
+        let at = index_entry(&new).unwrap();
+        assert_eq!((crate::pe::u32le(&new, at + 112), crate::pe::u32le(&new, at + 272)), (5000, png.len() as u32));
+    }
+
+    #[test]
+    fn credits_box_disappears_into_the_picture() {
+        let pal = crate::install::Config::default().palette.resolve().unwrap();
+        let mut img = RgbaImage::from_pixel(766, 516, Rgba([200, 90, 10, 255]));
+        blend_credits(&mut img, &pal);
+        let fill = to8(pal.panel).map(|v| v.round() as u8);
+        for (x, y) in [(40, 282), (295, 282), (40, 436), (295, 436), (160, 350)] {
+            assert_eq!(img.get_pixel(x, y).0[..3], fill);
+        }
+        assert_eq!(img.get_pixel(600, 100).0, [200, 90, 10, 255]);
     }
 
     #[test]

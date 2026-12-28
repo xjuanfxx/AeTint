@@ -14,7 +14,7 @@ use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use windows_sys::Win32::Foundation::{GetLastError, BOOL, HINSTANCE};
-use windows_sys::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleHandleExW, GetModuleHandleW, GetProcAddress, LoadLibraryW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN};
 
 fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
@@ -91,7 +91,16 @@ pub unsafe extern "system" fn DllMain(module: HINSTANCE, reason: u32, _: *mut co
     if reason == 1 {
         // DLL_PROCESS_ATTACH (dentro de DllMain no se puede cargar otra DLL: se hace en un hilo)
         DisableThreadLibraryCalls(module);
-        log("DllMain: AE abrió el plugin");
+        // procesos sin ventana (PProHeadless, Dynamic Link): no hay menús que pintar
+        let exe = std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase())).unwrap_or_default();
+        if exe.contains("headless") || exe.contains("dynamiclink") {
+            return 1;
+        }
+        // Premiere y Media Encoder abren el plugin, lo miran y lo sueltan: sin esto se descargaría con el hilo de
+        // abajo en marcha y el programa se cerraría
+        let mut pinned = std::ptr::null_mut();
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, load_menu_dll as *const () as *const u16, &mut pinned);
+        log(&format!("DllMain: {exe} abrió el plugin"));
         // hilo propio del plugin: reintenta unos segundos (mientras AE inicializa los plugins puede no ver el archivo)
         std::thread::spawn(|| {
             for i in 0..20 {

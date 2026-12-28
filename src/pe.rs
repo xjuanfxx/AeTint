@@ -40,6 +40,8 @@ pub struct Resource {
     /// Desplazamiento en el archivo (no RVA).
     pub off: usize,
     pub size: usize,
+    /// Dónde está su ficha en el archivo (RVA y tamaño).
+    pub entry: usize,
 }
 
 impl Resource {
@@ -161,7 +163,7 @@ impl Pe {
                 let size = u32le(b, d + 4) as usize;
                 if let Some(off) = self.off(rva) {
                     if off + size <= b.len() {
-                        out.push(Resource { path: path.clone(), off, size });
+                        out.push(Resource { path: path.clone(), off, size, entry: d });
                     }
                 }
             }
@@ -180,6 +182,53 @@ pub fn file_version(b: &[u8], res: &[Resource]) -> String {
 }
 
 /// Recalcula el checksum de la cabecera (el mismo que escriben las herramientas de Windows).
+/// Pone recursos nuevos, de cualquier tamaño, en una sección añadida al final (`data`: el recurso y su contenido). Lo que
+/// había no se mueve. La firma de Adobe, que ya no valdría, se quita. None si el archivo no tiene la forma esperada.
+pub fn replace_resources(b: &[u8], data: &[(Resource, Vec<u8>)]) -> Option<Vec<u8>> {
+    let pe = Pe::parse(b).ok()?;
+    let e = u32le(b, 0x3c) as usize;
+    let (n, opt) = (u16le(b, e + 6) as usize, e + 24);
+    let head = opt + u16le(b, e + 20) as usize + n * 40;
+    let (sec_align, file_align) = (u32le(b, opt + 32), u32le(b, opt + 36));
+    let end = pe.secs.iter().map(|s| (s.raw + s.raw_size) as usize).max()?;
+    // sitio libre en la cabecera para una sección más, y nada detrás de la última salvo la firma
+    if head + 40 > u32le(b, opt + 60) as usize || b[head..head + 40].iter().any(|v| *v != 0) {
+        return None;
+    }
+    let cert = opt + 112 + 4 * 8;
+    let (cert_at, cert_len) = (u32le(b, cert) as usize, u32le(b, cert + 4) as usize);
+    if end != b.len() && (cert_at != end || cert_at + cert_len != b.len()) {
+        return None;
+    }
+    let up = |v: u32, a: u32| v.div_ceil(a) * a;
+    let last = pe.secs.iter().max_by_key(|s| s.rva)?;
+    let rva = up(last.rva + last.vsize.max(last.raw_size), sec_align);
+    let mut out = b[..end].to_vec();
+    let put = |at: usize, v: u32, out: &mut Vec<u8>| out[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    let mut body = Vec::new();
+    for (r, bytes) in data {
+        put(r.entry, rva + body.len() as u32, &mut out);
+        put(r.entry + 4, bytes.len() as u32, &mut out);
+        body.extend_from_slice(bytes);
+        body.resize(body.len().next_multiple_of(16), 0);
+    }
+    let vsize = body.len() as u32;
+    body.resize(up(vsize, file_align) as usize, 0);
+    out[head..head + 8].copy_from_slice(b".aetint\0");
+    for (k, v) in [vsize, rva, body.len() as u32, end as u32].into_iter().enumerate() {
+        put(head + 8 + k * 4, v, &mut out);
+    }
+    put(head + 36, 0x4000_0040, &mut out); // datos, solo lectura
+    out[e + 6..e + 8].copy_from_slice(&(n as u16 + 1).to_le_bytes());
+    let init = u32le(b, opt + 8) + body.len() as u32;
+    put(opt + 8, init, &mut out);
+    put(opt + 56, up(rva + vsize, sec_align), &mut out);
+    put(cert, 0, &mut out);
+    put(cert + 4, 0, &mut out);
+    out.extend(body);
+    Some(out)
+}
+
 pub fn fix_checksum(b: &mut [u8]) {
     let e = u32le(b, 0x3c) as usize;
     let at = e + 24 + 64;

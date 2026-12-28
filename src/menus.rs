@@ -2,10 +2,10 @@
 //! (sin tocar archivos de Adobe) y el vigilante que lo hace cada vez que se abre After Effects.
 
 use crate::color;
-use crate::install::data_dir;
+use crate::install::{data_dir, load_state, Config};
 use crate::remap::Palette;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 pub const DLL_NAME: &str = "aetint_menu.dll";
@@ -33,6 +33,16 @@ struct MenuColors {
     #[serde(flatten)]
     dark: MenuSet,
     light: MenuSet,
+    /// los de cada versión de AE con tema ("adobe-after-effects-2026"): lo que se le aplicó, que puede no ser lo
+    /// que se está editando
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    versions: BTreeMap<String, MenuColors>,
+}
+
+impl MenuColors {
+    fn new(dark: &Palette, light: &Palette, on: bool) -> Result<Self, String> {
+        Ok(MenuColors { enabled: on && !crate::is_native(dark, light), dark: menu_set(dark)?, light: menu_set(light)?, versions: BTreeMap::new() })
+    }
 }
 
 fn menu_set(p: &Palette) -> Result<MenuSet, String> {
@@ -44,7 +54,7 @@ fn menu_set(p: &Palette) -> Result<MenuSet, String> {
         bar: h(color::mix(pal.panel, pal.base, 0.5)),
         bar_hover: h(color::mix(color::mix(pal.panel, pal.base, 0.5), pal.accent, 0.25)),
         text: h(pal.text),
-        text_hover: h(color::mix(pal.text, [1.0; 3], 0.35)),
+        text_hover: h(color::mix(pal.text, if color::luminance(pal.text) > color::luminance(pal.panel) { [1.0; 3] } else { [0.0; 3] }, 0.35)),
         text_disabled: h(color::mix(pal.text, pal.panel, 0.55)),
         popup: h(pal.panel),
         popup_hover: h(color::mix(pal.frame, pal.accent, 0.25)),
@@ -56,8 +66,11 @@ fn menu_set(p: &Palette) -> Result<MenuSet, String> {
 
 /// Escribe %LOCALAPPDATA%\AeTint\menu.json con los colores de los brillos oscuros y del claro.
 /// La DLL lo relee sola (AE cambia de color en vivo) y elige el juego según el brillo de AE.
-pub fn write_colors(dark: &Palette, light: &Palette, enabled: bool) -> Result<(), String> {
-    let m = MenuColors { enabled, dark: menu_set(dark)?, light: menu_set(light)? };
+pub fn write_colors(cfg: &Config) -> Result<(), String> {
+    let mut m = MenuColors::new(&cfg.palette, &cfg.light, cfg.menus)?;
+    for (id, a) in load_state().applied {
+        m.versions.insert(id, MenuColors::new(&a.palette, a.light.as_ref().unwrap_or(&cfg.light), cfg.menus)?);
+    }
     std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
     std::fs::write(data_dir().join("menu.json"), serde_json::to_vec_pretty(&m).unwrap()).map_err(|e| e.to_string())
 }

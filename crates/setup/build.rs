@@ -6,11 +6,9 @@
 
 use std::path::PathBuf;
 
-pub const FILES: &[&str] = &["AeTint.exe", "aetint_menu.dll", "aetint_loader.dll"];
+pub const FILES: &[&str] = &["AeTint.exe", "aetint_menu.dll", "aetint_loader.dll", "aetint_loader_pr.dll"];
 
 fn main() {
-    slint_build::compile("ui/setup.slint").expect("Slint build failed");
-
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let src = std::env::var_os("AETINT_PAYLOAD").map(PathBuf::from).unwrap_or_else(|| manifest.join("../../target/release"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("payload");
@@ -37,6 +35,18 @@ fn main() {
         res.set_icon("../../assets/icon.ico");
         res.set("FileDescription", "AeTint Setup");
         res.set("ProductName", "AeTint");
-        let _ = res.compile();
+        // sin permisos de administrador y nítido en cualquier escala de pantalla
+        res.set_manifest(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
+    <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+  </requestedPrivileges></security></trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+    <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+  </windowsSettings></application>
+</assembly>"#,
+        );
+        res.compile().expect("recursos del instalador");
     }
 }

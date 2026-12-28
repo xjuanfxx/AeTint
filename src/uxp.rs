@@ -373,4 +373,17 @@ mod real {
             println!("{}", &o[k..k + 70]);
         }
     }
+
+    /// Un archivo de estilos de otro programa: `AETINT_IN=… AETINT_OUT=… cargo test other_styles -- --ignored`
+    #[test]
+    #[ignore]
+    fn other_styles() {
+        let env = |k: &str| std::env::var(k).unwrap();
+        let b = std::fs::read(env("AETINT_IN")).unwrap();
+        let pal = crate::remap::Palette::default().resolve().unwrap();
+        let t = crate::remap::ToneRef::ae_darkest();
+        let new = super::theme_file(&b, &pal, &t, &t, None).expect("nothing to change");
+        println!("{} -> {} bytes, only colours: {}", b.len(), new.len(), super::same_but_colors(&b, &new));
+        std::fs::write(env("AETINT_OUT"), new).unwrap();
+    }
 }

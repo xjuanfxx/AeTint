@@ -48,6 +48,9 @@ struct Config {
     /// colores para el brillo claro de AE (Light)
     #[serde(default)]
     light: Option<Box<Config>>,
+    /// los de cada versión de AE con tema propio ("adobe-after-effects-2026")
+    #[serde(default)]
+    versions: std::collections::HashMap<String, Config>,
 }
 fn yes() -> bool {
     true
@@ -132,6 +135,34 @@ fn colors() -> Option<Colors> {
     Some(dark)
 }
 
+/// El brillo cambió desde el hilo de la interfaz: el hilo de trabajo repinta títulos y menús.
+static LIGHT_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Mensaje vacío que manda el hilo de trabajo a las ventanas del programa: al recibirlo, en su propio hilo, se le pregunta
+/// el brillo (sus funciones no son para otros hilos).
+const ASK_LIGHT: usize = 0xAE71;
+
+/// ¿Interfaz clara? Se lo dicen las propias funciones de Adobe: Media Encoder (dvaui.dll) y Photoshop (AdobeOwl.dll) no
+/// guardan el brillo en disco hasta que se cierran. Premiere lleva dvaui dentro de su .exe y no hay a quién preguntar:
+/// se queda con los colores oscuros.
+unsafe fn ask_light() -> Option<bool> {
+    let find = |dll: &str, name: &std::ffi::CStr| {
+        let m = GetModuleHandleW(wide(dll).as_ptr());
+        if m.is_null() { None } else { GetProcAddress(m, name.as_ptr() as *const u8) }
+    };
+    if is_photoshop() {
+        type Get = unsafe extern "C" fn() -> f32;
+        let get: Get = std::mem::transmute(find("AdobeOwl.dll", c"OWLThemeGetUIBrightness")?);
+        let v = get();
+        return (v >= 0.0).then_some(v > 0.5); // −1: aún no hay tema
+    }
+    type Provider = unsafe extern "C" fn() -> *const c_void;
+    type IsLight = unsafe extern "C" fn(*const c_void) -> bool;
+    let provider: Provider = std::mem::transmute(find("dvaui.dll", c"?GetDefaultThemeProvider@ui@dvaui@@YAPEBVThemeProvider@12@XZ")?);
+    let light: IsLight = std::mem::transmute(find("dvaui.dll", c"?GetIsLightTheme@utilities@skins@dvaui@@YA_NPEBVThemeProvider@ui@3@@Z")?);
+    let p = provider();
+    (!p.is_null()).then(|| light(p))
+}
+
 /// Archivo de preferencias de la versión de AE que está corriendo:
 /// %APPDATA%\Adobe\After Effects\<mayor>.<menor>\Adobe After Effects <mayor>.<menor> Prefs-indep-general.txt
 fn ae_prefs_path() -> Option<std::path::PathBuf> {
@@ -172,7 +203,7 @@ fn ae_brightness(p: &std::path::Path) -> Option<f32> {
 fn set_light_mode(light: bool) -> bool {
     let was = LIGHT_MODE.swap(light, std::sync::atomic::Ordering::Relaxed);
     if was != light {
-        log(&format!("brillo de AE: {}", if light { "claro" } else { "oscuro" }));
+        log(&format!("brillo: {}", if light { "claro" } else { "oscuro" }));
     }
     was != light
 }
@@ -237,6 +268,7 @@ struct UahDrawMenuItem {
 }
 
 static OLD_PROCS: Mutex<Option<HashMap<isize, isize>>> = Mutex::new(None);
+static TOP_PROCS: Mutex<Option<HashMap<isize, isize>>> = Mutex::new(None);
 
 fn old_proc(hwnd: HWND) -> Option<isize> {
     OLD_PROCS.lock().ok()?.as_ref()?.get(&(hwnd as isize)).copied()
@@ -277,7 +309,23 @@ unsafe fn paint_bar_line(hwnd: HWND, c: &Colors) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let Some(old) = old_proc(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
+    match old_proc(hwnd) {
+        Some(old) => handle(hwnd, msg, wp, lp, old, &OLD_PROCS),
+        None => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// Segundo nivel, para ventanas que cambian su procedimiento después de que pusiéramos el nuestro (Premiere y Media
+/// Encoder). Es otra función con su propia tabla: aunque el procedimiento nuevo llame a `wndproc`, no hay bucle.
+unsafe extern "system" fn wndproc_top(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let old = TOP_PROCS.lock().ok().and_then(|g| g.as_ref()?.get(&(hwnd as isize)).copied());
+    match old {
+        Some(old) => handle(hwnd, msg, wp, lp, old, &TOP_PROCS),
+        None => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, old: isize, procs: &Mutex<Option<HashMap<isize, isize>>>) -> LRESULT {
     let call_old = |m, w, l| CallWindowProcW(Some(std::mem::transmute::<isize, WndProcFn>(old)), hwnd, m, w, l);
     let Some(c) = colors() else {
         // pintado desactivado (o tema original de AE) con AE abierto: las opciones que ya pasamos a owner-draw
@@ -375,6 +423,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     1
                 }
                 // opción de menú que dibuja AE (submenús con ✓): que la dibuje y luego se cambia su fondo gris
+                _ if d.CtlType == ODT_MENU && is_photoshop() => photoshop_item(d, &c, |own| call_old(msg, wp, own as *const DRAWITEMSTRUCT as LPARAM)),
                 _ if d.CtlType == ODT_MENU => {
                     let r = call_old(msg, wp, lp);
                     recolor_ae_item(d, &c);
@@ -383,13 +432,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 _ => call_old(msg, wp, lp),
             }
         }
-        WM_NCPAINT | WM_NCACTIVATE => {
+        // Windows también repinta la línea (gris oscuro fijo) al activar la ventana
+        WM_NCPAINT | WM_NCACTIVATE | WM_ACTIVATE => {
             let r = call_old(msg, wp, lp);
             paint_bar_line(hwnd, &c);
             r
         }
         WM_NCDESTROY => {
-            if let Ok(mut m) = OLD_PROCS.lock() {
+            if let Ok(mut m) = procs.lock() {
                 if let Some(m) = m.as_mut() {
                     m.remove(&(hwnd as isize));
                 }
@@ -403,10 +453,30 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 type WndProcFn = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 
+/// Si el programa cambió el procedimiento de la ventana y nos dejó fuera, volver a ponerse encima (una vez).
+unsafe fn subclass_top(hwnd: HWND) {
+    let mut g = TOP_PROCS.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    let cur = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+    if cur == 0 || cur == wndproc as *const () as usize as isize || m.contains_key(&(hwnd as isize)) {
+        return;
+    }
+    // anotado antes de cambiarlo: el primer mensaje puede llegar en cuanto se cambia
+    m.insert(hwnd as isize, cur);
+    drop(g);
+    SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wndproc_top as *const () as usize as isize);
+    log(&format!("subclass_top {:#x} old {cur:#x}", hwnd as isize));
+    DrawMenuBar(hwnd);
+}
+
 unsafe fn subclass(hwnd: HWND) {
     let mut g = OLD_PROCS.lock().unwrap();
     let m = g.get_or_insert_with(HashMap::new);
     if m.contains_key(&(hwnd as isize)) {
+        drop(g);
+        if !is_ae() {
+            subclass_top(hwnd);
+        }
         return;
     }
     let old = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wndproc as *const () as usize as isize);
@@ -656,6 +726,107 @@ unsafe fn recolor_ae_item(d: &DRAWITEMSTRUCT, c: &Colors) {
     DeleteObject(bmp as HGDIOBJ);
     DeleteDC(mdc);
     log(&format!("opción de AE {} recoloreada (fondo {:#08x})", d.itemID, bg));
+}
+
+/// Una opción de menú de Photoshop. La dibuja él, pero en una imagen en memoria; ahí se cambian los colores y se copia a
+/// la pantalla de una vez. (Leerla de la pantalla después de dibujada hacía que los menús fueran a tirones, porque cada
+/// lectura espera a la tarjeta gráfica, y se veía un instante en claro.)
+unsafe fn photoshop_item(d: &DRAWITEMSTRUCT, c: &Colors, draw: impl Fn(&DRAWITEMSTRUCT) -> LRESULT) -> LRESULT {
+    // la ventana está enganchada en dos niveles (ver subclass_top) y la petición pasa por los dos: solo la trabaja el de
+    // fuera. Hacerlo en ambos duplicaba el tiempo de cada menú.
+    thread_local!(static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if INSIDE.get() {
+        return draw(d);
+    }
+    let draw = |d: &DRAWITEMSTRUCT| {
+        INSIDE.set(true);
+        let r = draw(d);
+        INSIDE.set(false);
+        r
+    };
+    let r = d.rcItem;
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let mut bi: BITMAPINFO = std::mem::zeroed();
+    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    (bi.bmiHeader.biWidth, bi.bmiHeader.biHeight, bi.bmiHeader.biPlanes, bi.bmiHeader.biBitCount) = (w, -h, 1, 32);
+    let mdc = CreateCompatibleDC(d.hDC);
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let bmp = if mdc.is_null() || w <= 0 || h <= 0 || w > 4000 || h > 400 { std::ptr::null_mut() } else { CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0) };
+    if bmp.is_null() || bits.is_null() {
+        DeleteDC(mdc);
+        return draw(d);
+    }
+    let old = SelectObject(mdc, bmp as HGDIOBJ);
+    let start = SaveDC(mdc);
+    // las mismas coordenadas, letra y colores que tendría en la ventana
+    SetViewportOrgEx(mdc, -r.left, -r.top, std::ptr::null_mut());
+    SelectObject(mdc, GetCurrentObject(d.hDC, OBJ_FONT as u32));
+    SetTextColor(mdc, GetTextColor(d.hDC));
+    SetBkColor(mdc, GetBkColor(d.hDC));
+    SetBkMode(mdc, GetBkMode(d.hDC));
+    let mut own = *d;
+    own.hDC = mdc;
+    let res = draw(&own);
+    RestoreDC(mdc, start);
+    GdiFlush();
+    let px = std::slice::from_raw_parts_mut(bits as *mut u8, (w * h * 4) as usize);
+    let bg = common_colour(px);
+    recolor_light_item(px, [(bg & 0xff) as f32, ((bg >> 8) & 0xff) as f32, ((bg >> 16) & 0xff) as f32], d, c);
+    BitBlt(d.hDC, r.left, r.top, w, h, mdc, 0, 0, SRCCOPY);
+    // que Windows no pinte encima su flecha de submenú
+    ExcludeClipRect(d.hDC, r.left, r.top, r.right, r.bottom);
+    SelectObject(mdc, old);
+    DeleteObject(bmp as HGDIOBJ);
+    DeleteDC(mdc);
+    res
+}
+
+/// El color más repetido (el fondo; lo demás es texto), como 0x00RRGGBB.
+fn common_colour(px: &[u8]) -> u32 {
+    let mut v: Vec<u32> = px.chunks_exact(4).step_by(3).map(|p| u32::from_le_bytes([p[0], p[1], p[2], 0])).collect();
+    v.sort_unstable();
+    v.chunk_by(|a, b| a == b).max_by_key(|g| g.len()).map_or(0, |g| g[0])
+}
+
+/// Photoshop dibuja sus opciones en claro: fondo y texto pasan a los nuestros, y cada píxel intermedio (los bordes
+/// suaves de las letras) al punto que le toca entre los dos. `bg`: el fondo que ha dibujado, en azul, verde y rojo.
+fn recolor_light_item(px: &mut [u8], bg: [f32; 3], d: &DRAWITEMSTRUCT, c: &Colors) {
+    let sel = d.itemState & ODS_SELECTED != 0;
+    let spread = bg.iter().fold(0f32, |m, v| m.max(*v)) - bg.iter().fold(255f32, |m, v| m.min(*v));
+    // opción con un color puesto por el usuario (Edit > Menus…): se queda con el suyo
+    let (popup, hover) = (bgr(c.popup), bgr(c.popup_hover));
+    if !sel && spread > 24.0 && bg != popup && bg != hover {
+        return;
+    }
+    let dist = |p: &[u8]| ((p[0] as f32 - bg[0]).abs() + (p[1] as f32 - bg[1]).abs() + (p[2] as f32 - bg[2]).abs()) / 3.0;
+    let far = px.chunks_exact(4).map(dist).fold(40.0, f32::max);
+    let to = if sel { hover } else { popup };
+    let fg = bgr(if d.itemID == 0 {
+        c.border // separador
+    } else if d.itemState & (ODS_GRAYED | ODS_DISABLED) != 0 {
+        c.text_disabled
+    } else if sel {
+        c.text_hover
+    } else {
+        c.text
+    });
+    // casi todo es fondo: el resultado del píxel anterior suele valer
+    let mut last = ([0u8; 3], [0u8; 3]);
+    let mut first = true;
+    for p in px.chunks_exact_mut(4) {
+        let from = [p[0], p[1], p[2]];
+        if first || from != last.0 {
+            let t = (dist(p) / far).min(1.0);
+            last = (from, std::array::from_fn(|k| (to[k] + (fg[k] - to[k]) * t).round().clamp(0.0, 255.0) as u8));
+            first = false;
+        }
+        p[..3].copy_from_slice(&last.1);
+    }
+}
+
+/// COLORREF (0x00BBGGRR) → azul, verde y rojo, como en un mapa de bits.
+fn bgr(c: u32) -> [f32; 3] {
+    [((c >> 16) & 0xff) as f32, ((c >> 8) & 0xff) as f32, (c & 0xff) as f32]
 }
 
 unsafe fn text_size(hdc: HDC, s: &[u16]) -> (i32, i32) {
@@ -1152,6 +1323,13 @@ unsafe extern "system" fn on_popup_start(_: HWINEVENTHOOK, _ev: u32, hwnd: HWND,
 unsafe extern "system" fn cwp_ret(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
         let m = &*(lp as *const CWPRETSTRUCT);
+        if m.message == WM_NULL && m.wParam == ASK_LIGHT {
+            if let Some(l) = ask_light() {
+                if set_light_mode(l) {
+                    LIGHT_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
         if m.message == WM_CREATE && colors().is_some() {
             hook_popup_window(m.hwnd);
         }
@@ -1566,7 +1744,7 @@ unsafe extern "system" fn h_dwm_set(hwnd: HWND, attr: u32, pv: *const c_void, cb
     let orig: FnDwmSet = std::mem::transmute(HOOKS.get().unwrap().dwm.as_ref().unwrap().trampoline());
     if let Some(c) = colors() {
         let ours = match attr {
-            DWMWA_CAPTION_COLOR | DWMWA_BORDER_COLOR => Some(c.title.unwrap_or(c.bar)),
+            DWMWA_CAPTION_COLOR | DWMWA_BORDER_COLOR => Some(title_colour(&c)),
             DWMWA_TEXT_COLOR => Some(c.title_text.unwrap_or(c.text)),
             _ => None,
         };
@@ -1578,7 +1756,7 @@ unsafe extern "system" fn h_dwm_set(hwnd: HWND, attr: u32, pv: *const c_void, cb
         let r = orig(hwnd, attr, pv, cb);
         // al cambiar el modo oscuro Windows vuelve a sus colores: se reponen los nuestros
         if (attr == 19 || attr == 20) && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION {
-            for (a, v) in [(DWMWA_CAPTION_COLOR, c.title.unwrap_or(c.bar)), (DWMWA_TEXT_COLOR, c.title_text.unwrap_or(c.text)), (DWMWA_BORDER_COLOR, c.title.unwrap_or(c.bar))] {
+            for (a, v) in [(DWMWA_CAPTION_COLOR, title_colour(&c)), (DWMWA_TEXT_COLOR, c.title_text.unwrap_or(c.text)), (DWMWA_BORDER_COLOR, title_colour(&c))] {
                 orig(hwnd, a, &v as *const u32 as *const c_void, 4);
             }
         }
@@ -1789,9 +1967,15 @@ const DWMWA_CAPTION_COLOR: u32 = 35;
 const DWMWA_TEXT_COLOR: u32 = 36;
 const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
 
+/// Color de la barra de título. Photoshop dibuja la suya con el tono de los paneles y solo deja a Windows la zona de los
+/// botones: con otro tono se veía un recuadro.
+fn title_colour(c: &Colors) -> u32 {
+    if is_photoshop() { c.popup } else { c.title.unwrap_or(c.bar) }
+}
+
 unsafe fn paint_title(hwnd: HWND, c: Option<&Colors>) {
     let (cap, txt, brd) = match c {
-        Some(c) => (c.title.unwrap_or(c.bar), c.title_text.unwrap_or(c.text), c.title.unwrap_or(c.bar)),
+        Some(c) => (title_colour(c), c.title_text.unwrap_or(c.text), title_colour(c)),
         None => (DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT),
     };
     for (a, v) in [(DWMWA_CAPTION_COLOR, cap), (DWMWA_TEXT_COLOR, txt), (DWMWA_BORDER_COLOR, brd)] {
@@ -1814,13 +1998,88 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
 
 fn load_config() -> Option<(Colors, Option<Colors>)> {
     let b = std::fs::read(config_path()).ok()?;
-    let c: Config = serde_json::from_slice(&b).ok()?;
+    let mut c: Config = serde_json::from_slice(&b).ok()?;
+    // esta versión de AE puede llevar un tema distinto del de las demás
+    if let Some(own) = ae_id().and_then(|id| c.versions.remove(id)) {
+        c = own;
+    }
     let dark = Colors::from(&c)?;
     let light = c.light.as_deref().and_then(Colors::from).map(|mut l| {
         l.enabled = dark.enabled;
         l
     });
     Some((dark, light))
+}
+
+fn exe_name() -> String {
+    std::env::current_exe().ok().and_then(|p| Some(p.file_name()?.to_string_lossy().to_lowercase())).unwrap_or_default()
+}
+
+/// ¿After Effects? (si no, Premiere Pro, Media Encoder o Photoshop)
+fn is_ae() -> bool {
+    static AE: OnceLock<bool> = OnceLock::new();
+    *AE.get_or_init(|| !exe_name().starts_with("adobe ") && !is_photoshop())
+}
+
+fn is_photoshop() -> bool {
+    static PS: OnceLock<bool> = OnceLock::new();
+    *PS.get_or_init(|| exe_name() == "photoshop.exe")
+}
+
+/// Carpeta del programa ("Support Files" en After Effects).
+fn support_dir() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok()?.parent().map(|p| p.to_path_buf())
+}
+
+/// El mismo identificador que usa AeTint: "Adobe After Effects 2026" → "adobe-after-effects-2026".
+fn ae_id() -> Option<&'static str> {
+    static ID: OnceLock<Option<String>> = OnceLock::new();
+    ID.get_or_init(|| {
+        let dir = support_dir()?;
+        // Premiere y Media Encoder no tienen "Support Files": el ejecutable está en la carpeta de la versión
+        let dir = if is_ae() { dir.parent()?.to_path_buf() } else { dir };
+        let name = dir.file_name()?.to_string_lossy().to_lowercase();
+        Some(name.split(|c: char| !c.is_ascii_alphanumeric()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-"))
+    })
+    .as_deref()
+}
+
+/// Si Adobe actualizó esta versión y se llevó el tema, lo dice una vez y ofrece abrir AeTint. Un tema no cambia
+/// el tamaño de AfterFXLib.dll; una actualización sí.
+fn update_notice() -> Option<()> {
+    let json = |n: &str| serde_json::from_slice::<serde_json::Value>(&std::fs::read(config_path().with_file_name(n)).ok()?).ok();
+    let id = ae_id()?;
+    let (lib, name) = match exe_name().as_str() {
+        "adobe premiere pro.exe" => ("Adobe Premiere Pro.exe", "Premiere Pro"),
+        "adobe media encoder.exe" => ("dvaui.dll", "Media Encoder"),
+        "photoshop.exe" => ("Required/UIColors.txt", "Photoshop"),
+        _ => ("AfterFXLib.dll", "After Effects"),
+    };
+    let was = json("state.json")?["applied"][id]["lib_size"].as_u64().filter(|n| *n > 0)?;
+    let now = std::fs::metadata(support_dir()?.join(lib)).ok()?.len();
+    let app = dll_dir()?.join("AeTint.exe");
+    if was == now || !app.is_file() {
+        return None;
+    }
+    // una sola vez por actualización
+    let seen = config_path().with_file_name("update-notice.txt");
+    let mark = format!("{id} {now}");
+    let old = std::fs::read_to_string(&seen).unwrap_or_default();
+    if old.lines().any(|l| l == mark) {
+        return None;
+    }
+    std::fs::write(&seen, format!("{old}{mark}\n")).ok()?;
+    let es = json("config.json").is_some_and(|c| c["lang"] == "es");
+    let text = if es {
+        format!("Adobe actualizó {name} y se perdió tu tema.\n\n¿Abrir AeTint para volver a ponerlo? Después cierra {name} y pulsa Reaplicar.")
+    } else {
+        format!("Adobe updated {name}, so your theme is gone.\n\nOpen AeTint to put it back? Then close {name} and press Reapply.")
+    };
+    let r = unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide("AeTint").as_ptr(), MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND) };
+    if r == IDYES {
+        let _ = std::process::Command::new(app).spawn();
+    }
+    Some(())
 }
 
 fn log(msg: &str) {
@@ -1912,7 +2171,7 @@ fn worker() {
     let mut seen: HashSet<isize> = HashSet::new();
     let mut seen_title: HashSet<isize> = HashSet::new();
     let mut tick: u32 = 0;
-    let prefs = ae_prefs_path();
+    let prefs = if is_ae() { ae_prefs_path() } else { None };
     log(&format!("preferencias de AE: {:?}", prefs));
     let mut prefs_mtime: Option<SystemTime> = None;
     loop {
@@ -1928,6 +2187,12 @@ fn worker() {
                         seen_title.clear();
                     }
                 }
+            }
+        }
+        if !is_ae() {
+            brightness_changed |= LIGHT_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed);
+            if brightness_changed {
+                seen_title.clear();
             }
         }
         let mtime = std::fs::metadata(config_path()).and_then(|m| m.modified()).ok();
@@ -1953,6 +2218,12 @@ fn worker() {
                     DrawMenuBar(hwnd);
                     RedrawWindow(hwnd, std::ptr::null(), std::ptr::null_mut(), RDW_FRAME | RDW_INVALIDATE);
                 }
+                if !is_ae() && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION {
+                    SendNotifyMessageW(hwnd, WM_NULL, ASK_LIGHT, 0);
+                }
+                if !is_ae() && c.is_some() && !GetMenu(hwnd).is_null() {
+                    subclass(hwnd);
+                }
                 if !seen_title.contains(&w) {
                     seen_title.insert(w);
                     if GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION {
@@ -1969,6 +2240,10 @@ fn worker() {
             }
         }
         seen.retain(|w| wins.contains(w));
+        // con AE ya abierto (unos 25 s), en su propio hilo: el aviso espera respuesta
+        if tick == 90 {
+            std::thread::spawn(update_notice);
+        }
         // los primeros 20 s (arranque de AE) más a menudo; luego basta con menos
         if tick < 80 {
             unsafe { hook_all_threads() };
@@ -2000,3 +2275,25 @@ pub extern "C" fn aetint_start() {
 
 /// Solo un hilo de trabajo, aunque se lance desde DllMain y desde aetint_start.
 static WORKER_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cada versión de AE lee su juego de colores. El binario de pruebas se copia como
+    /// `…/Adobe After Effects 2026/Support Files/AfterFX.exe`, con LOCALAPPDATA en una carpeta con menu.json.
+    #[test]
+    #[ignore]
+    fn picks_its_own_version() {
+        let id = ae_id().unwrap();
+        let (dark, _) = load_config().unwrap();
+        println!("ID {id} popup {:06X} enabled {}", dark.popup, dark.enabled);
+    }
+
+    /// El aviso de actualización (enseña un cuadro de verdad).
+    #[test]
+    #[ignore]
+    fn notice() {
+        println!("NOTICE {:?}", update_notice());
+    }
+}

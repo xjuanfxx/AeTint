@@ -381,6 +381,23 @@ impl Dvaui {
             }
         }
 
+        // Barras de scroll que no leen los recursos (Media Encoder, Premiere): seis colores sueltos en .rdata
+        if let Some(at) = scrollbar_fallback(orig) {
+            for (i, kind) in [Kind::Light, Kind::Dark, Kind::Darkest, Kind::Light, Kind::Dark, Kind::Darkest].into_iter().enumerate() {
+                let pal = match (kind, light) {
+                    (Kind::Light, Some(l)) => l,
+                    (Kind::Light, None) => continue,
+                    _ => pal,
+                };
+                let Some(tone) = self.tone_for(orig, kind) else { continue };
+                let new = GreyMap::new(&tone, pal).map(SCROLL_GREYS[i] / 255.0);
+                for (k, v) in new.into_iter().enumerate() {
+                    let q = at + i * 16 + k * 4;
+                    b[q..q + 4].copy_from_slice(&v.clamp(0.0, 1.0).to_le_bytes());
+                }
+            }
+        }
+
         // AE 2023/2024: los mismos cambios sobre los recursos JSON
         if let Some(l) = &self.legacy {
             self.apply_legacy(l, orig, &mut b, pal, light)?;
@@ -531,6 +548,18 @@ impl Dvaui {
     }
 }
 
+/// Grises de la barra de scroll que dvaui usa si no encuentra los de "DROVER-DNA-VARS": normal (Light, Dark, Darkest)
+/// y con el ratón encima (Light, Dark, Darkest).
+const SCROLL_GREYS: [f32; 6] = [144.0, 144.0, 106.0, 109.0, 178.0, 141.0];
+
+/// Dónde están, si aparecen una sola vez: con dos sitios posibles no se toca nada.
+fn scrollbar_fallback(b: &[u8]) -> Option<usize> {
+    let rd = Pe::parse(b).ok()?.sec(".rdata").map(|s| (s.raw as usize, (s.raw + s.raw_size) as usize))?;
+    let pat: Vec<u8> = SCROLL_GREYS.iter().flat_map(|g| [g / 255.0, g / 255.0, g / 255.0, 1.0]).flat_map(f32::to_le_bytes).collect();
+    let at = find(b, &pat, rd.0, rd.1)?;
+    find(b, &pat, at + 1, rd.1).is_none().then_some(at)
+}
+
 pub fn is_accent(n: &str) -> bool {
     const P: &[&str] = &[
         "accent-",
@@ -574,5 +603,29 @@ mod real {
             let g = |n: &str| d.id(n).map(|i| (d.read(&b, t, i)[0] * 255.0).round());
             println!("{:?} base {:.0} panel {:.0} raised {:.0} frame {:?} heading {:?} body {:?} accent {:?}", t.kind, tone.base * 255.0, tone.panel * 255.0, tone.raised * 255.0, g(super::FRAME), g("heading-color"), g("body-color"), tone.accent.map(|x| (x * 255.0).round()));
         }
+    }
+
+    /// Desarrollo: abre el archivo de otro programa de Adobe y guarda una copia con tema.
+    /// `AETINT_IN=…/dvaui.dll AETINT_OUT=copia.dll cargo test --release other_app -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn other_app() {
+        let b = std::fs::read(std::env::var("AETINT_IN").unwrap()).unwrap();
+        let d = match super::Dvaui::open(&b) {
+            Ok(d) => d,
+            Err(e) => panic!("OPEN {e}"),
+        };
+        println!("version {} names {} dna {} css {}", d.version, d.names.len(), d.dna.is_some(), d.css.len());
+        for t in &d.tables {
+            println!("  table {:#x} {:?}", t.off, t.kind);
+        }
+        let (p, l) = (crate::remap::Palette::default().resolve().unwrap(), crate::remap::Palette::light_default().resolve().unwrap());
+        let n = d.apply(&b, &p, Some(&l)).unwrap();
+        assert_eq!(n.len(), b.len());
+        for sec in &crate::pe::Pe::parse(&b).unwrap().secs {
+            let r = sec.raw as usize..(sec.raw + sec.raw_size) as usize;
+            println!("  {} {} bytes changed", sec.name, b[r.clone()].iter().zip(&n[r]).filter(|(x, y)| x != y).count());
+        }
+        std::fs::write(std::env::var("AETINT_OUT").unwrap(), n).unwrap();
     }
 }

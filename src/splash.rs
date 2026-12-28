@@ -24,7 +24,7 @@ fn png_size(b: &[u8]) -> Option<(u32, u32)> {
 
 /// Recorta y escala la imagen para cubrir w × h. El recorte se centra en `focus` (0..1 en cada eje, dentro de la
 /// imagen); sin punto elegido, en la zona con más interés para esa proporción (`auto_focus`).
-fn cover(img: &DynamicImage, w: u32, h: u32, focus: Option<(f32, f32)>) -> RgbaImage {
+pub fn cover(img: &DynamicImage, w: u32, h: u32, focus: Option<(f32, f32)>) -> RgbaImage {
     let (iw, ih) = (img.width() as f64, img.height() as f64);
     let s = (w as f64 / iw).max(h as f64 / ih);
     let (cw, ch) = ((w as f64 / s).round().max(1.0) as u32, (h as f64 / s).round().max(1.0) as u32);
@@ -138,7 +138,7 @@ pub fn round_corners(img: &mut RgbaImage, r: f32) {
     }
 }
 
-fn to8(c: [f32; 3]) -> [f32; 3] {
+pub fn to8(c: [f32; 3]) -> [f32; 3] {
     c.map(|v| (v * 255.0).clamp(0.0, 255.0))
 }
 
@@ -293,7 +293,7 @@ fn icons(orig: &RgbaImage, panel: &Rgba<u8>, right: u32) -> Vec<Icon> {
 }
 
 /// Curva suave (smootherstep): sin pendiente en los extremos, así no se ve dónde empieza ni dónde acaba el fundido.
-fn smoother(t: f32) -> f32 {
+pub fn smoother(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
@@ -360,10 +360,38 @@ pub enum Style {
     Photos,
     /// un marco de neón
     Neon,
+    /// un televisor de tubo
+    Crt,
+    /// cortes que se corren
+    Glitch,
+    /// estelas de velocidad
+    Speed,
+    /// un borde líquido
+    Wave,
+    /// hojas horizontales
+    Louvers,
+    /// un panal que se deshace
+    Hexagons,
+    /// cápsulas de distinta altura
+    Capsules,
+    /// una ventana en arco
+    Arch,
+    /// un folleto doblado
+    Fold,
+    /// tramado de ordenador clásico
+    Dither,
+    /// papel rasgado
+    Torn,
+    /// una tira de película
+    Film,
+    /// cristal tallado
+    Prism,
+    /// media tarjeta esmerilada
+    Frosted,
 }
 
 impl Style {
-    pub const ALL: [(Style, &'static str); 12] = [(Style::Fade, "fade"), (Style::Frame, "frame"), (Style::Full, "full"), (Style::Slant, "slant"), (Style::Curve, "curve"), (Style::Glass, "glass"), (Style::Echo, "echo"), (Style::Slats, "slats"), (Style::Pixels, "pixels"), (Style::Halftone, "halftone"), (Style::Photos, "photos"), (Style::Neon, "neon")];
+    pub const ALL: [(Style, &'static str); 26] = [(Style::Fade, "fade"), (Style::Frame, "frame"), (Style::Full, "full"), (Style::Slant, "slant"), (Style::Curve, "curve"), (Style::Glass, "glass"), (Style::Echo, "echo"), (Style::Slats, "slats"), (Style::Pixels, "pixels"), (Style::Halftone, "halftone"), (Style::Photos, "photos"), (Style::Neon, "neon"), (Style::Crt, "crt"), (Style::Glitch, "glitch"), (Style::Speed, "speed"), (Style::Wave, "wave"), (Style::Louvers, "louvers"), (Style::Hexagons, "hexagons"), (Style::Capsules, "capsules"), (Style::Arch, "arch"), (Style::Fold, "fold"), (Style::Dither, "dither"), (Style::Torn, "torn"), (Style::Film, "film"), (Style::Prism, "prism"), (Style::Frosted, "frosted")];
 
     pub fn from_id(id: &str) -> Style {
         Style::ALL.iter().find(|s| s.1 == id).map_or(Style::Fade, |s| s.0)
@@ -375,13 +403,13 @@ impl Style {
 }
 
 /// Distancia con signo a un rectángulo redondeado de centro `c`, medio lado `half` y radio `r` (negativa dentro).
-fn sd_box(p: (f32, f32), c: (f32, f32), half: (f32, f32), r: f32) -> f32 {
+pub fn sd_box(p: (f32, f32), c: (f32, f32), half: (f32, f32), r: f32) -> f32 {
     let (qx, qy) = ((p.0 - c.0).abs() - half.0 + r, (p.1 - c.1).abs() - half.1 + r);
     (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r
 }
 
 /// Color de la imagen en (x, y), en píxeles, interpolado.
-fn sample(img: &RgbaImage, x: f32, y: f32) -> [f32; 3] {
+pub fn sample(img: &RgbaImage, x: f32, y: f32) -> [f32; 3] {
     let (w, h) = (img.width() as i32, img.height() as i32);
     let (x, y) = (x - 0.5, y - 0.5);
     let (fx, fy) = (x - x.floor(), y - y.floor());
@@ -390,12 +418,12 @@ fn sample(img: &RgbaImage, x: f32, y: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| (a[i] as f32 * (1.0 - fx) + b[i] as f32 * fx) * (1.0 - fy) + (c[i] as f32 * (1.0 - fx) + d[i] as f32 * fx) * fy)
 }
 
-fn over(under: [f32; 3], fg: [f32; 3], a: f32) -> [f32; 3] {
+pub fn over(under: [f32; 3], fg: [f32; 3], a: f32) -> [f32; 3] {
     [0, 1, 2].map(|i| under[i] + (fg[i] - under[i]) * a)
 }
 
 /// Número pseudoaleatorio (0..1) fijo para cada casilla.
-fn cell(x: i32, y: i32) -> f32 {
+pub fn cell(x: i32, y: i32) -> f32 {
     let mut v = (x as u32).wrapping_mul(0x27D4_EB2D) ^ (y as u32).wrapping_mul(0x1656_67B1);
     v ^= v >> 15;
     v = v.wrapping_mul(0x85EB_CA6B);
@@ -409,22 +437,27 @@ const BEHIND_TEXT: f32 = 0.155;
 /// Atenúa un color (0..255) solo si es tan claro que taparía ese texto. Conserva el tono: baja la luz, no lo mezcla
 /// con el panel. Lo oscuro queda igual, y lo claro se acerca al máximo sin cortes
 /// (`most`: luminancia máxima; `knee`: cuanto mayor, más tarde empieza a bajar).
-fn legible(c: [f32; 3], most: f32, knee: i32) -> [f32; 3] {
+pub fn legible(c: [f32; 3], most: f32, knee: i32) -> [f32; 3] {
     let l = color::luminance(c.map(|v| (v / 255.0).clamp(0.0, 1.0)));
     let gain = (1.0 + (l / most).powi(knee)).powf(-1.0 / knee as f32);
     // la luminancia va con la luz real; el color está en sRGB
     c.map(|v| v * gain.powf(1.0 / 2.4))
 }
 
+/// Lo que asoma por donde escribe AE, atenuado si es claro.
+pub fn behind(x: f32, c: [f32; 3]) -> [f32; 3] {
+    over(legible(c, BEHIND_TEXT, 3), c, smoother((x - WRITES) / 0.06))
+}
+
 /// AE escribe a la izquierda, hasta aquí (en anchos de tarjeta).
-const WRITES: f32 = 0.42;
+pub const WRITES: f32 = 0.42;
 
 /// Pintor de un diseño: color y cuánto tapa el panel, para un punto de la tarjeta. Las medidas van en anchos de
 /// tarjeta: x de 0 a 1, y de 0 a `tall` (≈ 0.667). AE escribe a la izquierda, hasta x = 0.42.
 /// `from`: donde pueden empezar los cuadros y los puntos sin tocar el logo.
-type Painter<'a> = Box<dyn Fn(f32, f32) -> ([f32; 3], f32) + 'a>;
+pub type Painter<'a> = Box<dyn Fn(f32, f32) -> ([f32; 3], f32) + 'a>;
 
-fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, pal: &Pal, cw: f32, tall: f32, from: f32) -> Option<Painter<'a>> {
+fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, pal: &'a Pal, cw: f32, tall: f32, from: f32) -> Option<Painter<'a>> {
     let flat = to8(pal.panel);
     let deep = to8(pal.base);
     let accent = to8(pal.accent);
@@ -436,8 +469,6 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
     // la imagen recortada para un hueco de esas medidas
     let art = |w: f32, h: f32| cover(user, (w * cw).round().max(1.0) as u32, (h * cw).round().max(1.0) as u32, focus);
     let mid = tall / 2.0;
-    // lo que asoma por donde escribe AE, atenuado si es claro
-    let behind = |x: f32, c: [f32; 3]| over(legible(c, BEHIND_TEXT, 3), c, smoother((x - WRITES) / 0.06));
     Some(match style {
         Style::Glass => {
             let sharp = art(1.0, tall);
@@ -633,7 +664,7 @@ fn painter<'a>(style: Style, user: &'a DynamicImage, focus: Option<(f32, f32)>, 
                 (col, near)
             })
         }
-        _ => return None,
+        _ => return crate::looks::painter(style, &crate::looks::Card { user, focus, pal, cw, tall, from }),
     })
 }
 
@@ -687,7 +718,7 @@ fn compose(orig: &RgbaImage, user: &DynamicImage, pal: &Pal, style: Style, focus
     let written = if edge { fs } else { x0 };
     let marks = Marks::find(orig, panel, written);
     // sobre el cristal, las letras en claro: el acento se perdería contra una imagen de su mismo color
-    let ink = if style == Style::Glass { let c = color::mix(pal.text, [1.0; 3], 0.5); Pal { accent: c, text: c, ..*pal } } else { *pal };
+    let ink = if matches!(style, Style::Glass | Style::Frosted) { let c = color::mix(pal.text, [1.0; 3], 0.5); Pal { accent: c, text: c, ..*pal } } else { *pal };
     let flat = to8(pal.panel);
     let accent = to8(pal.accent);
 
@@ -1163,9 +1194,12 @@ mod tests {
         let same = legible([40.0, 42.0, 60.0], BEHIND_TEXT, 3);
         assert!((same[2] - 60.0).abs() < 0.5, "{same:?}");
         assert!(legible([255.0; 3], BEHIND_TEXT, 3)[0] > legible([200.0; 3], BEHIND_TEXT, 3)[0]);
-        for style in [Style::Pixels, Style::Halftone] {
+        for (style, _) in Style::ALL {
+            if style == Style::Glass {
+                continue;
+            }
             let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(600, 400, Rgba([255; 4])));
-            let paint = painter(style, &img, None, &pal, cw, tall, 0.31).unwrap();
+            let Some(paint) = painter(style, &img, None, &pal, cw, tall, 0.31) else { continue };
             for i in 0..4000 {
                 let (x, y) = (0.30 + 0.12 * (i % 80) as f32 / 80.0, 0.64 * (i / 80) as f32 / 50.0);
                 let k = color::contrast(paint(x, y).0.map(|v| v / 255.0), [1.0; 3]);

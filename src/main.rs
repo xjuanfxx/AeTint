@@ -16,6 +16,7 @@ mod menus;
 mod pe;
 mod remap;
 mod sound;
+mod looks;
 mod splash;
 mod dialog;
 mod update;
@@ -475,19 +476,27 @@ fn splash_worker(weak: slint::Weak<AppWindow>) -> std::sync::mpsc::Sender<Splash
                     let (w, h) = (job.tile.0.max(8), job.tile.1.max(8));
                     // en paralelo: así un clic que llegue mientras tanto no espera
                     let (small, pal, focus) = (&small, &pal, job.cfg.splash_focus);
-                    let made: Vec<Pixels> = std::thread::scope(|sc| {
-                        let jobs: Vec<_> = splash::Style::ALL
-                            .iter()
-                            .map(|(style, _)| {
-                                sc.spawn(move || {
-                                    let big = splash::preview(base, Some(small), pal, *style, focus, w * 3);
-                                    let mut i = image::imageops::resize(&splash::card(&big), w, h, image::imageops::FilterType::Triangle);
-                                    splash::round_corners(&mut i, h as f32 / 8.0);
-                                    to_pixels(&i)
+                    let next = std::sync::atomic::AtomicUsize::new(0);
+                    let hands = std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).clamp(2, 12));
+                    let mut made = vec![Pixels::new(w, h); splash::Style::ALL.len()];
+                    std::thread::scope(|sc| {
+                        let jobs: Vec<_> = (0..hands)
+                            .map(|_| {
+                                sc.spawn(|| {
+                                    let mut mine = Vec::new();
+                                    while let Some((style, _)) = splash::Style::ALL.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                                        let big = splash::preview(base, Some(small), pal, *style, focus, w * 3);
+                                        let mut i = image::imageops::resize(&splash::card(&big), w, h, image::imageops::FilterType::Triangle);
+                                        splash::round_corners(&mut i, h as f32 / 8.0);
+                                        mine.push((style.index(), to_pixels(&i)));
+                                    }
+                                    mine
                                 })
                             })
                             .collect();
-                        jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| Pixels::new(w, h))).collect()
+                        for (k, p) in jobs.into_iter().filter_map(|j| j.join().ok()).flatten() {
+                            made[k] = p;
+                        }
                     });
                     let _ = weak.upgrade_in_event_loop(move |ui| ui.set_splash_looks(ModelRc::new(VecModel::from(made.into_iter().map(slint::Image::from_rgba8).collect::<Vec<_>>()))));
                 }

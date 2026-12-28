@@ -67,9 +67,9 @@ Open After Effects and that's it. Changed your mind? **Restore** brings back Ado
       Background, panels, frames, fields, text and accent drive hundreds of Adobe greys, so every in-between shade follows your palette. Choose with an HSL picker or type the hex code, and watch it live on a preview of After Effects.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/app-splash.png" alt="The Splash tab with a live preview of the Liquid glass design">
+      <img src="docs/app-splash.png" alt="The Splash tab with a live preview of the Prism design">
       <h3>Your own splash screen</h3>
-      Use any PNG or JPG, or one of three backgrounds drawn from your palette. There are 12 designs, and <b>Duotone</b> repaints the image in your colours. AeTint frames the most interesting part on its own, or click the image to choose.
+      Use any PNG or JPG, or one of three backgrounds drawn from your palette. There are 26 designs, and <b>Duotone</b> repaints the image in your colours. AeTint frames the most interesting part on its own, or click the image to choose.
     </td>
   </tr>
   <tr>
@@ -103,10 +103,10 @@ Fifteen to start from, each with a dark and a light palette.
 
 ## Splash screens
 
-One image, twelve ways to show it. The panel and the logo follow your palette in all of them.
+One image, 26 ways to show it, sorted into four groups. The panel and the logo follow your palette in all of them.
 
 <p align="center">
-  <img src="docs/splash-designs.webp" alt="The 12 splash designs: Liquid glass, Neon, Photos, Echo, Slats, Pixels, Halftone, Slant, Curve, Full, Frame and Fade" width="100%">
+  <img src="docs/splash-designs.webp" alt="The 26 splash designs. Simple: Fade, Full, Slant, Curve, Wave, Torn paper. Frames: Frame, Photos, Neon, Arch, Fold, Film strip, CRT. Shapes: Echo, Slats, Louvers, Capsules, Pixels, Halftone, Hexagons. Effects: Liquid glass, Frosted, Prism, Speed, Glitch, Dither." width="100%">
 </p>
 
 ## Compatibility
@@ -281,7 +281,7 @@ Press **Restore** in AeTint, or uninstall it from **Settings → Apps** with *Re
 - [x] **After Effects 2020–2022** *(v0.4.0)*.
 - [x] **HSL colour picker, more presets and an optional watchdog** *(v0.4.0)*.
 - [x] **Export / import themes** — share a theme as a `.aetint` file and open it with a double-click *(v0.3.1)*.
-- [x] **Custom splash screen** *(v0.3.1)*; Splash tab and smart framing *(v0.4.3)*; 12 designs, palette backgrounds and a live preview *(v0.4.5)*; see-through Liquid glass *(v0.4.7)*.
+- [x] **Custom splash screen** *(v0.3.1)*; Splash tab and smart framing *(v0.4.3)*; 12 designs, palette backgrounds and a live preview *(v0.4.5)*; see-through Liquid glass *(v0.4.7)*; 14 more designs, sorted into groups *(v0.4.8)*.
 </details>
 
 Ideas and requests are welcome in [Issues](https://github.com/xjuanfxx/AeTint/issues).

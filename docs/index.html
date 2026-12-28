@@ -14,7 +14,7 @@
   <meta property="og:url" content="https://xjuanfxx.github.io/AeTint/">
   <meta property="og:title" content="AeTint — Themes for After Effects">
   <meta property="og:description" content="Panels, timeline, menus, title bar and splash screen, recoloured from one palette. Free and open source, for Windows.">
-  <meta property="og:image" content="https://xjuanfxx.github.io/AeTint/og-card.png?v=5">
+  <meta property="og:image" content="https://xjuanfxx.github.io/AeTint/og-card.png?v=6">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -22,10 +22,10 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AeTint — Themes for After Effects">
   <meta name="twitter:description" content="Panels, timeline, menus, title bar and splash screen, recoloured from one palette.">
-  <meta name="twitter:image" content="https://xjuanfxx.github.io/AeTint/og-card.png?v=5">
+  <meta name="twitter:image" content="https://xjuanfxx.github.io/AeTint/og-card.png?v=6">
   <link rel="preload" href="fonts/Inter-Regular.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="preload" href="fonts/ArchivoExpanded-ExtraBold.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
   <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -83,7 +83,7 @@
   <section class="hero">
     <div class="wrap hero-inner">
       <a class="pill" href="https://github.com/xjuanfxx/AeTint/releases/latest" data-hero>
-        <span class="pill-tag" id="ver">v0.4.7</span>
+        <span class="pill-tag" id="ver">v0.4.8</span>
         <span>Lighter than ever: ~35 MB, no GPU</span>
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </a>
@@ -107,7 +107,7 @@
       <div class="stage" data-hero>
         <figure class="frame" id="heroShot">
           <div class="beam" aria-hidden="true"></div>
-          <img src="app-dark.png?v=4" width="1180" height="800" alt="AeTint with the Catppuccin Mocha palette: a preview of After Effects on the left, colour settings on the right">
+          <img src="app-dark.png?v=5" width="1180" height="800" alt="AeTint with the Catppuccin Mocha palette: a preview of After Effects on the left, colour settings on the right">
         </figure>
       </div>
     </div>
@@ -197,7 +197,7 @@
         <article class="card c-wide" data-rv>
           <div class="card-copy">
             <h3>Your themes, shareable</h3>
-            <p>Save palettes under <em>My themes</em> and export them as <code>.aetint</code> files; a double-click opens one in AeTint. You can even put your own image on AE's splash screen, with 12 designs to choose from.</p>
+            <p>Save palettes under <em>My themes</em> and export them as <code>.aetint</code> files; a double-click opens one in AeTint. You can even put your own image on AE's splash screen, with 26 designs to choose from.</p>
           </div>
           <div class="viz viz-themes" aria-hidden="true">
             <span style="--b:#140f0e;--p:#221a18;--a:#e8754a">Ember</span>
@@ -272,31 +272,51 @@
       <header class="sec-head" data-rv>
         <p class="kicker">Splash screen</p>
         <h2>It starts before After Effects does.</h2>
-        <p>Put your own image on the start-up screen, in one of 12 designs. The logo and the panel follow your palette, and AeTint shows the result before you apply it.</p>
+        <p>Put your own image on the start-up screen, in one of 26 designs. The logo and the panel follow your palette, and AeTint shows the result before you apply it.</p>
       </header>
 
       <div class="splash" data-rv>
         <div class="splash-stage" id="splashStage">
           <img class="on" src="splash/glass.webp?v=4" width="1200" height="800" alt="After Effects splash screen with the Liquid glass design" loading="lazy">
         </div>
+        <div class="look-sets"><div class="seg" id="lookSets" role="group" aria-label="Kinds of design">
+          <button type="button" aria-selected="false" data-set="0">Simple</button>
+          <button type="button" aria-selected="false" data-set="1">Frames</button>
+          <button type="button" aria-selected="false" data-set="2">Shapes</button>
+          <button type="button" aria-selected="true" data-set="3">Effects</button>
+        </div></div>
         <div class="looks" id="looks" role="tablist" aria-label="Splash designs">
-          <button class="look" role="tab" aria-selected="false" data-look="fade"><img src="splash/fade-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Fade</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="frame"><img src="splash/frame-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Frame</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="full"><img src="splash/full-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Full</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="slant"><img src="splash/slant-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Slant</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="curve"><img src="splash/curve-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Curve</span></button>
-          <button class="look" role="tab" aria-selected="true" data-look="glass"><img src="splash/glass-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Liquid glass</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="echo"><img src="splash/echo-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Echo</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="slats"><img src="splash/slats-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Slats</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="pixels"><img src="splash/pixels-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Pixels</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="halftone"><img src="splash/halftone-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Halftone</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="photos"><img src="splash/photos-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Photos</span></button>
-          <button class="look" role="tab" aria-selected="false" data-look="neon"><img src="splash/neon-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Neon</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="fade" data-set="0" hidden><img src="splash/fade-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Fade</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="full" data-set="0" hidden><img src="splash/full-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Full</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="slant" data-set="0" hidden><img src="splash/slant-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Slant</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="curve" data-set="0" hidden><img src="splash/curve-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Curve</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="wave" data-set="0" hidden><img src="splash/wave-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Wave</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="torn" data-set="0" hidden><img src="splash/torn-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Torn paper</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="frame" data-set="1" hidden><img src="splash/frame-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Frame</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="photos" data-set="1" hidden><img src="splash/photos-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Photos</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="neon" data-set="1" hidden><img src="splash/neon-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Neon</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="arch" data-set="1" hidden><img src="splash/arch-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Arch</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="fold" data-set="1" hidden><img src="splash/fold-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Fold</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="film" data-set="1" hidden><img src="splash/film-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Film strip</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="crt" data-set="1" hidden><img src="splash/crt-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>CRT</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="echo" data-set="2" hidden><img src="splash/echo-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Echo</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="slats" data-set="2" hidden><img src="splash/slats-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Slats</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="louvers" data-set="2" hidden><img src="splash/louvers-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Louvers</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="capsules" data-set="2" hidden><img src="splash/capsules-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Capsules</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="pixels" data-set="2" hidden><img src="splash/pixels-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Pixels</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="halftone" data-set="2" hidden><img src="splash/halftone-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Halftone</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="hexagons" data-set="2" hidden><img src="splash/hexagons-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Hexagons</span></button>
+          <button class="look" role="tab" aria-selected="true" data-look="glass" data-set="3"><img src="splash/glass-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Liquid glass</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="frosted" data-set="3"><img src="splash/frosted-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Frosted</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="prism" data-set="3"><img src="splash/prism-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Prism</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="speed" data-set="3"><img src="splash/speed-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Speed</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="glitch" data-set="3"><img src="splash/glitch-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Glitch</span></button>
+          <button class="look" role="tab" aria-selected="false" data-look="dither" data-set="3"><img src="splash/dither-s.webp?v=4" width="232" height="155" alt="" loading="lazy"><span>Dither</span></button>
         </div>
       </div>
 
       <div class="splash-app" data-rv>
-        <figure class="frame"><img src="app-splash.png?v=4" width="1180" height="800" alt="AeTint's Splash tab: a live preview of the splash, a strip with the 12 designs, and backgrounds drawn from the palette" loading="lazy"></figure>
+        <figure class="frame"><img src="app-splash.png?v=5" width="1180" height="800" alt="AeTint's Splash tab: a live preview of the splash, the 26 designs in four groups, and backgrounds drawn from the palette" loading="lazy"></figure>
         <div>
           <h3>See it before you apply it</h3>
           <p>The Splash tab draws the real result with your image and your palette. Click the image to choose what shows, or let AeTint find the subject.</p>
@@ -335,9 +355,9 @@
         <div class="how-media">
           <div class="how-sticky">
             <figure class="frame how-frame">
-              <img class="how-img is-active" src="app-dark.png?v=4" width="1180" height="800" alt="Choosing colours in AeTint" loading="lazy">
-              <img class="how-img" src="app-light.png?v=4" width="1180" height="800" alt="Editing the light palette" loading="lazy">
-              <img class="how-img" src="app-themes.png?v=4" width="1180" height="800" alt="Saved themes and the Apply button" loading="lazy">
+              <img class="how-img is-active" src="app-dark.png?v=5" width="1180" height="800" alt="Choosing colours in AeTint" loading="lazy">
+              <img class="how-img" src="app-light.png?v=5" width="1180" height="800" alt="Editing the light palette" loading="lazy">
+              <img class="how-img" src="app-themes.png?v=5" width="1180" height="800" alt="Saved themes and the Apply button" loading="lazy">
             </figure>
           </div>
         </div>
@@ -473,6 +493,6 @@
 </footer>
 
 <script defer src="https://unpkg.com/lenis@1.1.13/dist/lenis.min.js"></script>
-<script defer src="main.js?v=15"></script>
+<script defer src="main.js?v=16"></script>
 </body>
 </html>

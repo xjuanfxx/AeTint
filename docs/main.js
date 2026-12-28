@@ -128,11 +128,11 @@ PRESETS.forEach(([name], i) => {
   });
   chips.append(b);
 });
-$$(".seg button").forEach((b) =>
+$$(".seg:not(#lookSets) button").forEach((b) =>
   b.addEventListener("click", () => {
     stopCycle();
     mode = b.dataset.mode;
-    $$(".seg button").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
+    $$(".seg:not(#lookSets) button").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
     paint();
   })
 );
@@ -312,9 +312,16 @@ $$(".faq details").forEach((d) => {
 {
   const stage = $("#splashStage");
   const looks = $$("#looks .look");
+  const sets = $$("#lookSets button");
+  // cada grupo enseña solo sus diseños
+  const open = (n) => {
+    sets.forEach((x) => x.setAttribute("aria-selected", x.dataset.set === n ? "true" : "false"));
+    looks.forEach((x) => { x.hidden = x.dataset.set !== n; });
+  };
   let timer = null;
   let picked = reduce;
   const show = async (b) => {
+    open(b.dataset.set);
     looks.forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
     const src = "splash/" + b.dataset.look + ".webp?v=4";
     let img = $$("img", stage).find((i) => i.getAttribute("src") === src);
@@ -334,12 +341,17 @@ $$(".faq details").forEach((d) => {
       i.setAttribute("aria-hidden", i === img ? "false" : "true");
     });
   };
+  sets.forEach((x) => x.addEventListener("click", () => {
+    picked = true;
+    clearInterval(timer);
+    show(looks.find((b) => b.dataset.set === x.dataset.set));
+  }));
   const at = () => looks.findIndex((b) => b.getAttribute("aria-selected") === "true");
   looks.forEach((b, i) => {
     b.addEventListener("click", () => { picked = true; clearInterval(timer); show(b); });
     b.addEventListener("keydown", (e) => {
       const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (d) { const n = looks[(i + d + looks.length) % looks.length]; n.focus(); n.click(); }
+      if (d) { const n = looks[(i + d + looks.length) % looks.length]; open(n.dataset.set); n.focus(); n.click(); }
     });
   });
   new IntersectionObserver((es) => es.forEach((e) => {

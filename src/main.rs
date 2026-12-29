@@ -254,7 +254,7 @@ fn status_action(ui: &AppWindow, app: &App) {
         match app.lost.as_slice() {
             [] => String::new(),
             // con el nombre: el aviso de al lado puede estar hablando de otra cosa
-            [one] => format!("{} {}", t("Reapply", "Reaplicar"), app.targets.iter().find(|x| x.id == *one).map_or("", |x| &x.label).replacen("After Effects", "AE", 1)),
+            [one] => format!("{} {}", t("Reapply", "Reaplicar"), app.targets.iter().find(|x| x.id == *one).map(Target::short_label).unwrap_or_default()),
             _ => t("Reapply", "Reaplicar").to_string(),
         }
     };
@@ -718,7 +718,7 @@ fn refresh(ui: &AppWindow, app: &App) {
         .rev()
         .map(|t| TargetItem {
             id: t.id.clone().into(),
-            label: t.label.replacen("After Effects", "AE", 1).replacen("Premiere Pro", "Premiere", 1).replacen("Media Encoder", "Encoder", 1).into(),
+            label: t.short_label().into(),
             status: app.status.get(&t.id).cloned().unwrap_or_else(|| i18n::t("Checking…", "Comprobando…").into()).into(),
             version: app.versions.get(&t.id).cloned().unwrap_or_default().into(),
             selected: app.cfg.selected.contains(&t.id),
@@ -1263,7 +1263,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let Some(th) = a.applied.get(&id).cloned() else { return };
                 a.cfg = th.config(&a.cfg);
                 a.cfg.selected = vec![id.clone()];
-                a.targets.iter().find(|t| t.id == id).map(|t| t.label.replacen("After Effects", "AE", 1)).unwrap_or_default()
+                a.targets.iter().find(|t| t.id == id).map(Target::short_label).unwrap_or_default()
             };
             fade_next();
             changed();

@@ -42,6 +42,16 @@ impl App {
             App::Photoshop => "Photoshop",
         }
     }
+
+    /// La abreviatura de Adobe, para donde el nombre completo no cabe.
+    pub fn short(self) -> &'static str {
+        match self {
+            App::AfterEffects => "Ae",
+            App::Premiere => "Pr",
+            App::MediaEncoder => "AME",
+            App::Photoshop => "Ps",
+        }
+    }
 }
 
 /// Premiere no trae dvaui.dll: lo lleva dentro del ejecutable (unos 745 MB).
@@ -59,6 +69,11 @@ pub struct Target {
 }
 
 impl Target {
+    /// «Pr 2026»
+    pub fn short_label(&self) -> String {
+        self.label.replacen(self.app.name(), self.app.short(), 1)
+    }
+
     pub fn file(&self, f: FileKind) -> PathBuf {
         if let (FileKind::Home(_), Some(h)) = (f, &self.shared_home) {
             return h.join(f.name().trim_start_matches(crate::uxp::HOME_DIR).trim_start_matches('/'));

@@ -90,14 +90,14 @@ Open After Effects and that's it. Changed your mind? **Restore** brings back Ado
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/ae-style.webp" alt="Glass Layer menu with icons and a glass title bar, in AeTint's test window">
-      <h3>AE style: glass menus and title bar <sup>new, experimental</sup></h3>
-      <b>Glass menus</b> let through a soft blur of what's behind them. <b>Menu icons</b> put one next to each option. The <b>title bar</b> comes in flat or glass, with buttons in your theme's colours.
+      <img src="docs/readme-glass.webp" alt="Glass Layer menu with icons and a glass title bar, in AeTint's test window">
+      <h3>Glass menus and title bar</h3>
+      <b>Glass menus</b> let through a soft blur of what's behind them. <b>Menu icons</b> put one next to each option. The <b>title bar</b> comes in flat or glass, with buttons in your theme's colours. New and still experimental.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/app-style.png" alt="The AE Style tab with its three switches and the live preview">
+      <img src="docs/readme-style.webp" alt="The AE Style tab with its three switches and the live preview">
       <h3>Only if you want it</h3>
-      Each style has its own switch in the <b>AE STYLE</b> tab, all off by default, and the preview shows it first. They only change After Effects and need <b>Tint menu &amp; title</b> on. The title bar changes right away; for the menus, restart After Effects.
+      Each style has its own switch in the <b>AE STYLE</b> tab, all off by default, and the preview shows it first. They only change After Effects.
     </td>
   </tr>
 </table>

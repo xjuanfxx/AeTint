@@ -88,10 +88,21 @@ Open After Effects and that's it. Changed your mind? **Restore** brings back Ado
       Menu bar, dropdowns, long multi-column menus like <i>Effect</i>, borders, separators, hover and the title bar. All of them follow your palette.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/ae-style.webp" alt="Glass Layer menu with icons and a glass title bar, in AeTint's test window">
+      <h3>AE style: glass menus and title bar <sup>new, experimental</sup></h3>
+      <b>Glass menus</b> let through a soft blur of what's behind them. <b>Menu icons</b> put one next to each option. The <b>title bar</b> comes in flat or glass, with buttons in your theme's colours.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/app-style.png" alt="The AE Style tab with its three switches and the live preview">
+      <h3>Only if you want it</h3>
+      Each style has its own switch in the <b>AE STYLE</b> tab, all off by default, and the preview shows it first. They only change After Effects and need <b>Tint menu &amp; title</b> on. The title bar changes right away; for the menus, restart After Effects.
+    </td>
+  </tr>
 </table>
 
 - **A theme per version.** Tick only the versions you want and each one keeps its own theme, menus included. The list shows which one it has, and one click loads it back.
-- **AE style (experimental).** Glass menus, an icon next to each menu option, and a custom title bar, flat or glass, in your theme's colours. Each one has its own switch in the **AE STYLE** tab, off by default, and they only change After Effects.
 - **Survives updates.** When Adobe replaces the themed files, AeTint tells you, even from inside the program, and **Reapply** puts every theme back.
 - **Dark and light.** Every theme has both palettes. Switch brightness in After Effects and the menus and title bar follow. The light one is for AE 2025 and newer.
 - **Safe by design.** Originals are backed up before anything changes, and nothing is written if a file doesn't look the way AeTint expects.
@@ -198,6 +209,7 @@ The Home screen is Adobe's `com.adobe.ccx.start` UXP plugin. Its stylesheets com
 - paints the menu bar (`WM_UAHDRAWMENU` / `WM_UAHDRAWMENUITEM`);
 - turns dropdown items owner-drawn when each menu opens — including multi-column menus, which Windows draws without visual styles;
 - hooks uxtheme for backgrounds, borders and separators, and sets the title bar colours through DWM;
+- with **AE style** on, draws the glass (a blurred capture of what's behind each menu), the icons and the custom title bar;
 - reads AE's *User Interface Brightness* preference to pick the dark or light colours, and reloads `%LOCALAPPDATA%\AeTint\menu.json` live.
 
 If an installed AE version doesn't have the plugin, you can turn on the optional fallback watchdog in AeTint's settings (off by default). It runs as `AeTintWatchdog.exe`, sleeps until Windows reports a new window and only acts on After Effects. While it runs it shows the AeTint icon in the system tray (double-click opens AeTint; right-click lets you stop it).

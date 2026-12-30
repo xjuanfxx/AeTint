@@ -25,7 +25,7 @@
   <meta name="twitter:image" content="https://xjuanfxx.github.io/AeTint/og-card.png?v=7">
   <link rel="preload" href="fonts/Inter-Regular.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="preload" href="fonts/ArchivoExpanded-ExtraBold.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="style.css?v=13">
+  <link rel="stylesheet" href="style.css?v=14">
   <script>document.documentElement.classList.add("js")</script>
 </head>
 <body>
@@ -63,6 +63,7 @@
     <nav class="nav" aria-label="Sections">
       <a href="#features">Features</a>
       <a href="#palettes">Palettes</a>
+      <a href="#style">AE style</a>
       <a href="#splash">Splash</a>
       <a href="#how">How it works</a>
       <a href="#compat">Compatibility</a>
@@ -84,7 +85,7 @@
     <div class="wrap hero-inner">
       <a class="pill" href="https://github.com/xjuanfxx/AeTint/releases/latest" data-hero>
         <span class="pill-tag" id="ver">v0.5.1</span>
-        <span>New: Premiere, Encoder and Photoshop</span>
+        <span>New: glass menus and title bar</span>
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </a>
       <h1 class="title" data-split>Theme every corner of <span class="grad">After&nbsp;Effects.</span></h1>
@@ -167,7 +168,7 @@
         <article class="card c-tall" data-rv>
           <div class="card-copy">
             <h3>Menus that match</h3>
-            <p>File, Edit, the multi-column Effect menu, submenus and the title bar, painted by a small plugin. Optional glass menus and icons, too.</p>
+            <p>File, Edit, the multi-column Effect menu, submenus and the title bar, painted by a small plugin. <a class="more" href="#style">There's a glass version, too.</a></p>
           </div>
           <div class="viz viz-img"><img src="menus.png" width="359" height="440" alt="The Effect menu inside After Effects, themed" loading="lazy"></div>
         </article>
@@ -263,6 +264,39 @@
           </div>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- ═════ estilo de AE -->
+  <section id="style" class="sec">
+    <div class="wrap">
+      <header class="sec-head" data-rv>
+        <p class="kicker">AE style · experimental</p>
+        <h2>Now in glass.</h2>
+        <p>Colour is only half of it. Three optional extras change the shape of After Effects' menus and title bar, always in your theme's colours.</p>
+      </header>
+
+      <div class="splash-app style-row" data-rv>
+        <figure class="frame"><img src="ae-style.webp?v=1" width="884" height="560" alt="Glass Layer menu and its New submenu open over a landscape, with an icon on every option and a glass title bar" loading="lazy"></figure>
+        <div>
+          <h3>Glass menus</h3>
+          <p>The menus let through a soft blur of what's behind them, and it stays still while you scroll a long list of effects.</p>
+          <h3>Menu icons</h3>
+          <p>One next to each option, so you find it before you read it.</p>
+          <h3>Title bar</h3>
+          <p><strong>Flat</strong> or <strong>Glass</strong>, with buttons in your theme's colours, right where Windows puts them.</p>
+        </div>
+      </div>
+
+      <div class="splash-app style-row style-flip" data-rv>
+        <figure class="frame"><img src="app-style.png?v=1" width="834" height="740" alt="AeTint's AE Style tab, with switches for glass menus, menu icons and the title bar, and a live preview" loading="lazy"></figure>
+        <div>
+          <h3>Only if you want it</h3>
+          <p>Each one has its own switch in the <strong>AE Style</strong> tab, and they all start off. The preview shows the result before you use it.</p>
+          <p>They only change After Effects. So far they've been tested in After Effects 2026 on Windows 11.</p>
+        </div>
+      </div>
+      <p class="style-note">First picture: AeTint's test window, painted by the same code that runs inside After Effects.</p>
     </div>
   </section>
 

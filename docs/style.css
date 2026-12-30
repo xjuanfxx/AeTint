@@ -415,7 +415,15 @@ html.lenis, html.lenis body { height: auto; }
 .splash-app h3 { font: 800 clamp(1.3rem, 1rem + 1vw, 1.7rem)/1.15 var(--display); letter-spacing: -0.02em; }
 .splash-app p { margin-top: 14px; color: var(--muted); }
 .splash-app strong { color: var(--text); font-weight: 600; }
-@media (max-width: 860px) { .splash-app { grid-template-columns: 1fr; } }
+.style-row { margin-top: 0; }
+.style-row h3:not(:first-child) { margin-top: 28px; }
+.style-row p { margin-top: 8px; }
+.style-row p + p { margin-top: 14px; }
+.style-flip { margin-top: clamp(56px, 7vw, 96px); grid-template-columns: 1fr 1.45fr; }
+.style-flip .frame { order: 2; }
+.style-note { margin-top: 28px; color: var(--muted); font-size: 0.86rem; }
+.card .more { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 860px) { .splash-app { grid-template-columns: 1fr; } .style-flip .frame { order: 0; } }
 @media (max-width: 680px) { .looks { gap: 10px; } .look { width: calc((100% - 30px) / 4); font-size: 0.72rem; } .look-sets .seg button { padding: 8px 10px; letter-spacing: 0.05em; } .splash-stage { border-radius: 12px; } }
 
 @media (max-width: 1024px) {

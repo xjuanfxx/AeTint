@@ -626,6 +626,11 @@ fn preview_app(a: install::App) -> i32 {
     }
 }
 
+/// La barra de título de After Effects: 0 la de Windows, 1 plana, 2 de vidrio.
+fn title_style(c: &install::Config) -> i32 {
+    if c.glass_title { 2 } else { c.flat_title as i32 }
+}
+
 fn refresh(ui: &AppWindow, app: &App) {
     let editing = if app.edit_light { &app.cfg.light } else { &app.cfg.palette };
     let Ok(pal) = editing.resolve() else { return };
@@ -1390,6 +1395,44 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
     });
+    // vidrio e iconos en los menús: cada uno por su lado
+    let menu_look = {
+        let (app, weak) = (app.clone(), ui.as_weak());
+        move |set: fn(&mut install::Config), live: bool| {
+            set(&mut app.borrow_mut().cfg);
+            install::save_config(&app.borrow().cfg);
+            let r = menus::write_colors(&app.borrow().cfg);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_menu_glass(app.borrow().cfg.menu_glass);
+                ui.set_menu_icons(app.borrow().cfg.menu_icons);
+                ui.set_title_style(title_style(&app.borrow().cfg));
+                ui.set_status_error(r.is_err());
+                ui.set_status_ok(r.is_ok());
+                ui.set_status(match r {
+                    // la barra de título se pone y se quita sola con AE abierto
+                    Ok(()) if live => t("Saved. If After Effects is open, it changes right away.", "Guardado. Si After Effects está abierto, cambia al momento.").into(),
+                    Ok(()) => t("Saved. If After Effects is open, restart it to see the menus right.", "Guardado. Si After Effects está abierto, reinícialo para ver bien los menús.").into(),
+                    Err(e) => e.into(),
+                });
+            }
+        }
+    };
+    ui.on_toggle_menu_glass({
+        let set = menu_look.clone();
+        move |on| set(if on { |c| c.menu_glass = true } else { |c| c.menu_glass = false }, false)
+    });
+    ui.on_set_title_style({
+        let set = menu_look.clone();
+        move |style| {
+            let f: fn(&mut install::Config) = match style {
+                2 => |c| (c.glass_title, c.flat_title) = (true, false),
+                1 => |c| (c.glass_title, c.flat_title) = (false, true),
+                _ => |c| (c.glass_title, c.flat_title) = (false, false),
+            };
+            set(f, true)
+        }
+    });
+    ui.on_toggle_menu_icons(move |on| menu_look(if on { |c| c.menu_icons = true } else { |c| c.menu_icons = false }, false));
     ui.on_toggle_watcher({
         let (app, weak) = (app.clone(), ui.as_weak());
         move |on| {
@@ -1796,6 +1839,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
     refresh(&ui, &app.borrow());
     ui.set_menus(app.borrow().cfg.menus);
+    ui.set_menu_glass(app.borrow().cfg.menu_glass);
+    ui.set_menu_icons(app.borrow().cfg.menu_icons);
+    ui.set_title_style(title_style(&app.borrow().cfg));
     // sin vigilante no hace falta arrancar con Windows (versiones anteriores lo dejaban puesto)
     if !app.borrow().cfg.watcher {
         if menus::autostart_enabled() {

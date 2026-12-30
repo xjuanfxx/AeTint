@@ -24,12 +24,19 @@ struct MenuSet {
     border: String,
     title: String,
     title_text: String,
+    accent: String,
 }
 
 /// menu.json: el juego oscuro va en la raíz (como siempre) y el claro en "light".
 #[derive(Serialize)]
 struct MenuColors {
     enabled: bool,
+    /// fondo de vidrio e iconos en los menús: ajustes aparte del tema (la DLL solo mira los de la raíz)
+    glass: bool,
+    icons: bool,
+    /// barra de título propia: de vidrio o plana
+    glass_title: bool,
+    flat_title: bool,
     #[serde(flatten)]
     dark: MenuSet,
     light: MenuSet,
@@ -41,7 +48,7 @@ struct MenuColors {
 
 impl MenuColors {
     fn new(dark: &Palette, light: &Palette, on: bool) -> Result<Self, String> {
-        Ok(MenuColors { enabled: on && !crate::is_native(dark, light), dark: menu_set(dark)?, light: menu_set(light)?, versions: BTreeMap::new() })
+        Ok(MenuColors { enabled: on && !crate::is_native(dark, light), glass: false, icons: false, glass_title: false, flat_title: false, dark: menu_set(dark)?, light: menu_set(light)?, versions: BTreeMap::new() })
     }
 }
 
@@ -61,6 +68,7 @@ fn menu_set(p: &Palette) -> Result<MenuSet, String> {
         border: h(pal.frame),
         title: h(color::mix(pal.panel, pal.base, 0.5)),
         title_text: h(pal.text),
+        accent: h(pal.accent),
     })
 }
 
@@ -68,6 +76,7 @@ fn menu_set(p: &Palette) -> Result<MenuSet, String> {
 /// La DLL lo relee sola (AE cambia de color en vivo) y elige el juego según el brillo de AE.
 pub fn write_colors(cfg: &Config) -> Result<(), String> {
     let mut m = MenuColors::new(&cfg.palette, &cfg.light, cfg.menus)?;
+    (m.glass, m.icons, m.glass_title, m.flat_title) = (cfg.menu_glass, cfg.menu_icons, cfg.glass_title, cfg.flat_title);
     for (id, a) in load_state().applied {
         m.versions.insert(id, MenuColors::new(&a.palette, a.light.as_ref().unwrap_or(&cfg.light), cfg.menus)?);
     }

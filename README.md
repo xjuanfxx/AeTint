@@ -91,6 +91,7 @@ Open After Effects and that's it. Changed your mind? **Restore** brings back Ado
 </table>
 
 - **A theme per version.** Tick only the versions you want and each one keeps its own theme, menus included. The list shows which one it has, and one click loads it back.
+- **AE style (experimental).** Glass menus, an icon next to each menu option, and a custom title bar, flat or glass, in your theme's colours. Each one has its own switch in the **AE STYLE** tab, off by default, and they only change After Effects.
 - **Survives updates.** When Adobe replaces the themed files, AeTint tells you, even from inside the program, and **Reapply** puts every theme back.
 - **Dark and light.** Every theme has both palettes. Switch brightness in After Effects and the menus and title bar follow. The light one is for AE 2025 and newer.
 - **Safe by design.** Originals are backed up before anything changes, and nothing is written if a file doesn't look the way AeTint expects.
@@ -293,6 +294,7 @@ Press **Restore** in AeTint, or uninstall it from **Settings → Apps** with *Re
 - Light/dark switching for menus follows AE's saved preference, so it may lag a few seconds behind the change.
 - Hand-picked timeline colours apply to the dark brightnesses only.
 - After Effects 2020: some context-menu submenus (like *Import ▸* in the Project panel) keep a dark greenish background instead of the theme.
+- AE style: tested in After Effects 2026 on Windows 11. It hasn't been tried yet on a real Windows 10 PC or in older versions of After Effects.
 - Premiere Pro: the menus and title bar always use the dark palette, because Premiere doesn't say when it's in light mode.
 - Photoshop: the Libraries panel stays grey, the menus open slightly slower than without AeTint, and the splash screen keeps Adobe's artist credit and names.
 
@@ -312,6 +314,7 @@ Press **Restore** in AeTint, or uninstall it from **Settings → Apps** with *Re
 <summary><b>Done</b></summary>
 <br>
 
+- [x] **AE style**: glass menus, menu icons and a custom title bar, experimental *(v0.5.1)*.
 - [x] **Premiere Pro, Media Encoder and Photoshop 2026**, experimental *(v0.5.0)*.
 - [x] **Reapply after an Adobe update**, with a notice inside the program *(v0.5.0)*.
 - [x] **A different theme per version** *(v0.5.0)*.

@@ -26,12 +26,30 @@ use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODT_ME
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+mod glass;
+mod icons;
+mod titlebar;
+
 // ── colores
 
 #[derive(Deserialize, Clone)]
 struct Config {
     #[serde(default = "yes")]
     enabled: bool,
+    /// fondo de vidrio en los menús (experimental)
+    #[serde(default)]
+    glass: bool,
+    /// un icono en cada opción
+    #[serde(default)]
+    icons: bool,
+    /// barra de título propia: de vidrio o plana
+    #[serde(default)]
+    glass_title: bool,
+    #[serde(default)]
+    flat_title: bool,
+    /// acento del tema, para la opción señalada con vidrio
+    #[serde(default)]
+    accent: Option<String>,
     bar: String,
     bar_hover: String,
     text: String,
@@ -59,6 +77,11 @@ fn yes() -> bool {
 #[derive(Clone, Copy)]
 struct Colors {
     enabled: bool,
+    glass: bool,
+    icons: bool,
+    glass_title: bool,
+    flat_title: bool,
+    accent: u32,
     bar: u32,
     bar_hover: u32,
     text: u32,
@@ -85,6 +108,11 @@ impl Colors {
     fn from(c: &Config) -> Option<Colors> {
         Some(Colors {
             enabled: c.enabled,
+            glass: c.glass,
+            icons: c.icons,
+            glass_title: c.glass_title,
+            flat_title: c.flat_title,
+            accent: colorref(c.accent.as_deref().unwrap_or(&c.popup_hover))?,
             bar: colorref(&c.bar)?,
             bar_hover: colorref(&c.bar_hover)?,
             text: colorref(&c.text)?,
@@ -107,6 +135,11 @@ fn native_colors() -> Colors {
     let c = |h: &str| colorref(h).unwrap_or(0);
     Colors {
         enabled: true,
+        glass: false,
+        icons: false,
+        glass_title: false,
+        flat_title: false,
+        accent: c("#4C4C4C"),
         bar: c("#202020"),
         bar_hover: c("#2D2D2D"),
         text: c("#FFFFFF"),
@@ -221,6 +254,20 @@ unsafe fn fill(hdc: HDC, rc: &RECT, c: u32) {
     DeleteObject(b as HGDIOBJ);
 }
 
+/// Fondo de un menú desplegable: liso o de vidrio. `menu`: el menú, si se sabe (si no, 0).
+unsafe fn fill_popup(hdc: HDC, rc: &RECT, c: &Colors, menu: isize) {
+    if !c.glass || !glass::fill(hdc, rc, menu) {
+        fill(hdc, rc, c.popup);
+    }
+}
+
+/// La opción señalada.
+unsafe fn fill_hover(hdc: HDC, rc: &RECT, c: &Colors, menu: isize, dpi: i32) {
+    if !c.glass || !glass::hover(hdc, rc, menu, c, dpi as f32 / 96.0) {
+        fill(hdc, rc, c.popup_hover);
+    }
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
@@ -291,6 +338,15 @@ unsafe fn bar_rect(hwnd: HWND) -> Option<RECT> {
     Some(r)
 }
 
+/// Fondo de la barra de menús: liso, o de vidrio con la barra de título de vidrio (entonces devuelve su tono).
+unsafe fn fill_bar(hwnd: HWND, hdc: HDC, r: &RECT, c: &Colors) -> Option<Vec<[f32; 3]>> {
+    let tone = titlebar::fill_bar(hwnd, hdc, r, c);
+    if tone.is_none() {
+        fill(hdc, r, c.bar);
+    }
+    tone
+}
+
 /// La línea de 1 px que Windows deja debajo de la barra de menú (clara en modo claro).
 unsafe fn paint_bar_line(hwnd: HWND, c: &Colors) {
     let Some(mut r) = bar_rect(hwnd) else { return };
@@ -304,13 +360,20 @@ unsafe fn paint_bar_line(hwnd: HWND, c: &Colors) {
     r.top = r.bottom;
     r.bottom = client_top.max(r.top + 1);
     let hdc = GetWindowDC(hwnd);
-    fill(hdc, &r, c.bar);
+    fill_bar(hwnd, hdc, &r, c);
     ReleaseDC(hwnd, hdc);
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match old_proc(hwnd) {
-        Some(old) => handle(hwnd, msg, wp, lp, old, &OLD_PROCS),
+        Some(old) => {
+            if let Some(r) = titlebar::before(hwnd, msg, wp, lp) {
+                return r;
+            }
+            let r = handle(hwnd, msg, wp, lp, old, &OLD_PROCS);
+            titlebar::after(hwnd, msg, wp);
+            r
+        }
         None => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
@@ -354,7 +417,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, old: isize, procs
             log("UAHDRAWMENU");
             let um = &*(lp as *const UahMenu);
             if let Some(r) = bar_rect(hwnd) {
-                fill(um.hdc, &r, c.bar);
+                fill_bar(hwnd, um.hdc, &r, &c);
             }
             1
         }
@@ -364,7 +427,12 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, old: isize, procs
             let st = dis.itemState;
             let hot = st & (ODS_HOTLIGHT | ODS_SELECTED) != 0;
             let disabled = st & (ODS_GRAYED | ODS_DISABLED | ODS_INACTIVE) != 0;
-            fill(dis.hDC, &dis.rcItem, if hot { c.bar_hover } else { c.bar });
+            let tone = fill_bar(hwnd, dis.hDC, &dis.rcItem, &c);
+            if hot && (c.glass || tone.is_some()) {
+                glass::bar_item(dis.hDC, &dis.rcItem, &c, GetDpiForWindow(hwnd).max(96) as f32 / 96.0, tone);
+            } else if hot {
+                fill(dis.hDC, &dis.rcItem, c.bar_hover);
+            }
 
             let mut buf = [0u16; 256];
             let mut mii: MENUITEMINFOW = std::mem::zeroed();
@@ -502,6 +570,30 @@ struct OdItem {
     sub: bool,
     /// menú al que pertenece (para la altura compacta de los menús con columnas)
     menu: isize,
+    /// el icono de la opción, si están encendidos
+    icon: u16,
+}
+
+/// Nombre de cada submenú, para el icono de las opciones que no tienen uno propio.
+static SUB_NAMES: Mutex<Option<HashMap<isize, Vec<u16>>>> = Mutex::new(None);
+
+/// Nombre de la opción que abre el menú `m`: el de un submenú ya visto o el de la barra.
+unsafe fn menu_name(m: HMENU, hwnd: HWND) -> Vec<u16> {
+    if let Some(n) = SUB_NAMES.lock().unwrap().as_ref().and_then(|g| g.get(&(m as isize))) {
+        return n.clone();
+    }
+    let bar = GetMenu(hwnd);
+    if bar.is_null() || IsMenu(bar) == 0 {
+        return Vec::new();
+    }
+    let mut buf = [0u16; 128];
+    for i in 0..GetMenuItemCount(bar).max(0) {
+        if GetSubMenu(bar, i) == m {
+            let n = GetMenuStringW(bar, i as u32, buf.as_mut_ptr(), buf.len() as i32, MF_BYPOSITION).max(0) as usize;
+            return buf[..n].to_vec();
+        }
+    }
+    Vec::new()
 }
 
 /// Altura de opción por menú con columnas, calculada para que cada columna quepa en la pantalla.
@@ -541,11 +633,12 @@ unsafe fn fit_columns(m: HMENU, hwnd: HWND) {
     let (_, fh) = text_size(dc, &wide("Ag")[..2]);
     SelectObject(dc, old);
     ReleaseDC(std::ptr::null_mut(), dc);
-    let normal = fh + sc(8);
+    let k = metrics(colors().as_ref());
+    let normal = fh + sc(k.pad);
     let mut h = normal;
     for (n, sp) in &cols {
         if *n > 0 {
-            h = h.min((avail - sp * sc(7)) / n);
+            h = h.min((avail - sp * sc(k.sep)) / n);
         }
     }
     let h = h.clamp(fh + sc(1), normal);
@@ -620,6 +713,7 @@ unsafe fn own_menu(m: HMENU, c: &Colors, hwnd: HWND) {
         SetMenuInfo(m, &mi);
     }
     let mut n_done = 0;
+    let name = menu_name(m, hwnd);
     for i in 0..GetMenuItemCount(m).max(0) {
         let mut buf = [0u16; 512];
         let mut mii: MENUITEMINFOW = std::mem::zeroed();
@@ -649,7 +743,14 @@ unsafe fn own_menu(m: HMENU, c: &Colors, hwnd: HWND) {
             Some(p) => (text[..p].to_vec(), text[p + 1..].to_vec()),
             None => (text.to_vec(), Vec::new()),
         };
-        let it = Box::into_raw(Box::new(OdItem { magic: OD_MAGIC, label, accel, sep: mii.fType & MFT_SEPARATOR != 0, sub: !mii.hSubMenu.is_null(), menu: m as isize })) as usize;
+        if !mii.hSubMenu.is_null() {
+            // un submenú sin icono propio («MoBar») pasa a los suyos el del menú en que está
+            let known = icons::known(&label);
+            SUB_NAMES.lock().unwrap().get_or_insert_with(HashMap::new).insert(mii.hSubMenu as isize, if known { label.clone() } else { name.clone() });
+        }
+        // se anota aunque los iconos estén apagados: se pueden encender con AE abierto
+        let icon = icons::icon(&label, &name);
+        let it = Box::into_raw(Box::new(OdItem { icon, magic: OD_MAGIC, label, accel, sep: mii.fType & MFT_SEPARATOR != 0, sub: !mii.hSubMenu.is_null(), menu: m as isize })) as usize;
         let mut set: MENUITEMINFOW = std::mem::zeroed();
         set.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
         // la columna se separa con el fondo, sin la línea clásica en relieve
@@ -838,12 +939,40 @@ unsafe fn text_size(hdc: HDC, s: &[u16]) -> (i32, i32) {
     (r.right - r.left, r.bottom - r.top)
 }
 
+/// Medidas de una opción, a 96 ppp.
+struct Metrics {
+    /// aire por encima y por debajo del texto, sumados
+    pad: i32,
+    sep: i32,
+    /// dónde empieza el texto
+    text: i32,
+    /// hueco mínimo entre el nombre y el atajo
+    gap: i32,
+    /// margen derecho, donde va la flecha
+    right: i32,
+}
+
+/// Con vidrio o iconos, menús compactos: filas como las que Windows da a los de clic derecho.
+fn metrics(c: Option<&Colors>) -> Metrics {
+    match c {
+        Some(c) if c.icons => Metrics { pad: 4, sep: 5, text: 40, gap: 22, right: 21 },
+        Some(c) if c.glass => Metrics { pad: 4, sep: 5, text: 26, gap: 22, right: 21 },
+        _ => Metrics { pad: 8, sep: 7, text: 28, gap: 32, right: 26 },
+    }
+}
+
+/// Lado del icono de una opción.
+fn icon_side(dpi: i32) -> i32 {
+    (13 * dpi / 96).max(16)
+}
+
 unsafe fn od_measure(hwnd: HWND, mis: &mut MEASUREITEMSTRUCT, it: &OdItem) {
     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
     let sc = |v: i32| v * dpi / 96;
+    let k = metrics(colors().as_ref());
     if it.sep {
         mis.itemWidth = sc(20) as u32;
-        mis.itemHeight = sc(7) as u32;
+        mis.itemHeight = sc(k.sep) as u32;
         return;
     }
     let dc = GetDC(std::ptr::null_mut());
@@ -853,10 +982,10 @@ unsafe fn od_measure(hwnd: HWND, mis: &mut MEASUREITEMSTRUCT, it: &OdItem) {
     let (_, fh) = text_size(dc, &wide("Ag")[..2]);
     SelectObject(dc, old);
     ReleaseDC(std::ptr::null_mut(), dc);
-    let w = sc(28) + lw + if aw > 0 { sc(32) + aw } else { 0 } + sc(28);
+    let w = sc(k.text) + lw + if aw > 0 { sc(k.gap) + aw } else { 0 } + sc(k.right + 2);
     // Windows suma el ancho de la casilla de verificación a cada opción owner-draw
     mis.itemWidth = (w - GetSystemMetrics(SM_CXMENUCHECK)).max(sc(40)) as u32;
-    mis.itemHeight = col_height(it.menu).unwrap_or(lh.max(fh) + sc(8)) as u32;
+    mis.itemHeight = col_height(it.menu).unwrap_or(lh.max(fh) + sc(k.pad)) as u32;
 }
 
 unsafe fn poly(hdc: HDC, pts: &[POINT], color: u32, width: i32) {
@@ -867,46 +996,85 @@ unsafe fn poly(hdc: HDC, pts: &[POINT], color: u32, width: i32) {
     DeleteObject(pen as HGDIOBJ);
 }
 
+thread_local!(
+    /// sitios de las opciones dibujadas en la última imagen en memoria (`render_popup`)
+    static DRAWN: std::cell::RefCell<Vec<RECT>> = const { std::cell::RefCell::new(Vec::new()) };
+);
+
 unsafe fn od_draw(hwnd: HWND, d: &DRAWITEMSTRUCT, it: &OdItem, c: &Colors) {
+    if RectVisible(d.hDC, &d.rcItem) == 0 {
+        // fuera de lo que toca redibujar
+    } else if c.glass || c.icons {
+        glass::buffered(d.hDC, &d.rcItem, it.menu, |hdc| {
+            let mut own = *d;
+            own.hDC = hdc;
+            od_paint(hwnd, &own, it, c);
+        });
+    } else {
+        od_paint(hwnd, d, it, c);
+    }
+    // que Windows no pinte encima su flecha clásica de submenú
+    let r = d.rcItem;
+    if WindowFromDC(d.hDC).is_null() {
+        DRAWN.with(|d| d.borrow_mut().push(r));
+    }
+    ExcludeClipRect(d.hDC, r.left, r.top, r.right, r.bottom);
+}
+
+unsafe fn od_paint(hwnd: HWND, d: &DRAWITEMSTRUCT, it: &OdItem, c: &Colors) {
     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
     let sc = |v: i32| v * dpi / 96;
     let r = d.rcItem;
     let hdc = d.hDC;
-    fill(hdc, &r, c.popup);
+    fill_popup(hdc, &r, c, it.menu);
     if it.sep {
         let mid = (r.top + r.bottom) / 2;
-        fill(hdc, &RECT { left: r.left + sc(10), top: mid, right: r.right - sc(10), bottom: mid + 1 }, c.border);
+        fill(hdc, &RECT { left: r.left + sc(10), top: mid, right: r.right - sc(10), bottom: mid + 1 }, if c.glass { glass::line(c) } else { c.border });
     } else {
+        let k = metrics(Some(c));
         let sel = d.itemState & ODS_SELECTED != 0;
         let disabled = d.itemState & (ODS_GRAYED | ODS_DISABLED) != 0;
         if sel {
-            fill(hdc, &RECT { left: r.left + sc(3), top: r.top + 1, right: r.right - sc(3), bottom: r.bottom - 1 }, c.popup_hover);
+            fill_hover(hdc, &RECT { left: r.left + sc(3), top: r.top + 1, right: r.right - sc(3), bottom: r.bottom - 1 }, c, it.menu, dpi);
         }
-        let col = if disabled { c.text_disabled } else if sel { c.text_hover } else { c.text };
+        let col = if disabled { if c.glass { glass::disabled(c) } else { c.text_disabled } } else if sel && c.glass { glass::on_accent(c) } else if sel { c.text_hover } else { c.text };
         let old = SelectObject(hdc, menu_font(hwnd) as HGDIOBJ);
         SetBkMode(hdc, TRANSPARENT as i32);
         SetTextColor(hdc, col);
         let prefix = if d.itemState & ODS_NOACCEL != 0 { DT_HIDEPREFIX } else { 0 };
-        let mut tr = RECT { left: r.left + sc(28), top: r.top, right: r.right - sc(26), bottom: r.bottom };
+        let mut tr = RECT { left: r.left + sc(k.text), top: r.top, right: r.right - sc(k.right), bottom: r.bottom };
         if !it.label.is_empty() {
             DrawTextW(hdc, it.label.as_ptr(), it.label.len() as i32, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | prefix);
         }
         if !it.accel.is_empty() {
+            if c.glass && !sel && !disabled {
+                SetTextColor(hdc, glass::accel(c));
+            }
             DrawTextW(hdc, it.accel.as_ptr(), it.accel.len() as i32, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
         }
         SelectObject(hdc, old);
         let cy = (r.top + r.bottom) / 2;
-        if d.itemState & ODS_CHECKED != 0 {
+        if c.glass || c.icons {
+            // con vidrio o iconos, la ✓ y la flecha también son iconos: las líneas de GDI salen escalonadas
+            let at = |l: i32, w: i32| RECT { left: l, top: r.top, right: l + w, bottom: r.bottom };
+            if d.itemState & ODS_CHECKED != 0 {
+                glass::draw_icon(hdc, &at(r.left + sc(if c.icons { 4 } else { 6 }), sc(14)), 0xE73E, col, sc(13));
+            }
+            if c.icons && !it.label.is_empty() {
+                glass::draw_icon(hdc, &at(r.left + sc(19), sc(16)), it.icon, col, icon_side(dpi));
+            }
+            if it.sub {
+                glass::draw_icon(hdc, &at(r.right - sc(17), sc(13)), 0xE76C, col, sc(11).max(12));
+            }
+        } else if d.itemState & ODS_CHECKED != 0 {
             let x = r.left + sc(10);
             poly(hdc, &[POINT { x, y: cy }, POINT { x: x + sc(3), y: cy + sc(3) }, POINT { x: x + sc(9), y: cy - sc(4) }], col, sc(2).max(1));
         }
-        if it.sub {
+        if it.sub && !c.glass && !c.icons {
             let x = r.right - sc(13);
             poly(hdc, &[POINT { x, y: cy - sc(4) }, POINT { x: x + sc(4), y: cy }, POINT { x, y: cy + sc(4) + 1 }], col, sc(1).max(1));
         }
     }
-    // que Windows no pinte encima su flecha clásica de submenú
-    ExcludeClipRect(hdc, r.left, r.top, r.right, r.bottom);
 }
 
 /// ¿`hdc` dibuja sobre una imagen de 32 bits (DIB)? Para los registros: tipo de DC y alfa en (x, y) lógicos.
@@ -962,10 +1130,22 @@ unsafe fn paint_popup_frame(hwnd: HWND, hdc: HDC, c: &Colors) {
     let full = RECT { left: 0, top: 0, right: wr.right - wr.left, bottom: wr.bottom - wr.top };
     let saved = SaveDC(hdc);
     ExcludeClipRect(hdc, ox, oy, ox + cr.right, oy + cr.bottom);
-    fill(hdc, &full, c.popup);
-    let b = CreateSolidBrush(c.border);
-    FrameRect(hdc, &full, b);
-    DeleteObject(b as HGDIOBJ);
+    if c.glass {
+        // las franjas de las flechas las pinta enteras `paint_scroll_arrows`: borrarlas aquí las hacía parpadear
+        let tall = 10 * GetDpiForWindow(hwnd).max(96) as i32 / 96;
+        for (y0, y1) in [(1, oy), (oy + cr.bottom, full.bottom - 1)] {
+            if y1 - y0 >= tall {
+                ExcludeClipRect(hdc, 1, y0, full.right - 1, y1);
+            }
+        }
+    }
+    glass::whole(hwnd, || fill_popup(hdc, &full, c, 0));
+    // el vidrio ya lleva su canto
+    if !c.glass {
+        let b = CreateSolidBrush(c.border);
+        FrameRect(hdc, &full, b);
+        DeleteObject(b as HGDIOBJ);
+    }
     RestoreDC(hdc, saved);
 }
 
@@ -983,7 +1163,7 @@ unsafe fn paint_popup_gaps(hwnd: HWND, hdc: HDC, m: HMENU, ox: i32, oy: i32, c: 
     }
     let mut cr: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut cr);
-    fill(hdc, &RECT { left: ox, top: oy, right: ox + cr.right, bottom: oy + cr.bottom }, c.popup);
+    fill_popup(hdc, &RECT { left: ox, top: oy, right: ox + cr.right, bottom: oy + cr.bottom }, c, m as isize);
     RestoreDC(hdc, saved);
 }
 
@@ -1020,13 +1200,16 @@ unsafe fn paint_scroll_arrows(hwnd: HWND, hdc: HDC, c: &Colors) {
                 below |= ir.bottom > origin.y + cr.bottom;
             }
         }
+        if let Some((first, last)) = in_sight(hwnd, m) {
+            (above, below) = (first > 0, last < GetMenuItemCount(m) - 1);
+        }
     }
     let _ = ox;
     for (y0, h, on, point_up) in [(1, top_h, above, true), (bot_y, bot_h, below, false)] {
         if h < sc(10) {
             continue;
         }
-        fill(hdc, &RECT { left: 1, top: y0, right: fw - 1, bottom: y0 + h }, c.popup);
+        let strip = RECT { left: 1, top: y0, right: fw - 1, bottom: y0 + h };
         let (cx, cy) = (fw / 2, y0 + h / 2);
         let (w, t) = (sc(4), sc(2));
         let pts = if point_up {
@@ -1034,7 +1217,12 @@ unsafe fn paint_scroll_arrows(hwnd: HWND, hdc: HDC, c: &Colors) {
         } else {
             [POINT { x: cx - w, y: cy - t }, POINT { x: cx, y: cy + t }, POINT { x: cx + w, y: cy - t }]
         };
-        poly(hdc, &pts, if on { c.text } else { c.text_disabled }, sc(1).max(1) + 1);
+        let draw = |hdc: HDC| {
+            glass::whole(hwnd, || fill_popup(hdc, &strip, c, m as isize));
+            poly(hdc, &pts, if on { c.text } else { c.text_disabled }, sc(1).max(1) + 1);
+        };
+        // se repinta cada poco: de una vez, para que no se vea la franja sin su flecha
+        if c.glass { glass::buffered(hdc, &strip, m as isize, draw) } else { draw(hdc) }
     }
 }
 
@@ -1064,6 +1252,7 @@ unsafe extern "system" fn arrow_tick(_: HWND, _: u32, _: usize, _: u32) {
                 if m == 0 && now_ms().wrapping_sub(t0) > 200 {
                     m = set_arrow_brush(w, &c);
                 }
+                still_glass(w, &c);
                 repaint_scroll_arrows(w, &c);
             }
             alive.push((h, m, t0));
@@ -1161,11 +1350,21 @@ unsafe fn repaint_scroll_arrows(hwnd: HWND, c: &Colors) {
 
 unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let Some(old) = old_proc(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
-    let call_old = |m, w, l| CallWindowProcW(Some(std::mem::transmute::<isize, WndProcFn>(old)), hwnd, m, w, l);
+    let call_old = |m, w, l| {
+        let before = glass::PAINTING.with(|p| p.replace(hwnd as isize));
+        let r = CallWindowProcW(Some(std::mem::transmute::<isize, WndProcFn>(old)), hwnd, m, w, l);
+        glass::PAINTING.with(|p| p.set(before));
+        r
+    };
     if msg == WM_NCDESTROY || (msg == WM_SHOWWINDOW && wp == 0) {
         forget_arrows(hwnd);
     }
     if msg == WM_NCDESTROY {
+        glass::forget(hwnd);
+        forget_first(hwnd);
+        if let Some(g) = SCROLL.lock().ok().as_mut().and_then(|g| g.as_mut()) {
+            g.remove(&(hwnd as isize));
+        }
         if let Ok(mut m) = OLD_PROCS.lock() {
             if let Some(m) = m.as_mut() {
                 m.remove(&(hwnd as isize));
@@ -1177,7 +1376,36 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
     let Some(c) = colors() else { return call_old(msg, wp, lp) };
     // menú con columnas (owner-draw completo): además del marco, los huecos del área cliente
     let cols = popup_menu(hwnd);
+    let print = |hdc: HDC| {
+        call_old(WM_PRINTCLIENT, hdc as WPARAM, PRF_CLIENT as LPARAM);
+    };
     match msg {
+        // a punto de aparecer: el último momento en que se ve lo que hay detrás
+        WM_WINDOWPOSCHANGING if c.glass => {
+            let place = || {
+                let p = &*(lp as *const WINDOWPOS);
+                let mut wr: RECT = std::mem::zeroed();
+                GetWindowRect(hwnd, &mut wr);
+                let (x, y) = if p.flags & SWP_NOMOVE != 0 { (wr.left, wr.top) } else { (p.x, p.y) };
+                let (w, h) = if p.flags & SWP_NOSIZE != 0 { (wr.right - wr.left, wr.bottom - wr.top) } else { (p.cx, p.cy) };
+                (p.flags & SWP_SHOWWINDOW != 0 && IsWindowVisible(hwnd) == 0).then_some((x, y, w, h))
+            };
+            // antes de pasarle el mensaje: al atenderlo, Windows ya dibuja el menú entero (WM_PRINT) para la animación con
+            // que aparece, y esa imagen es la que se queda hasta que algo se redibuja
+            let before = place();
+            if let Some((x, y, w, h)) = before {
+                glass::capture(hwnd, x, y, w, h, &c);
+                if windows_build() >= 22000 {
+                    prepare_first(hwnd, cols, &c, &print);
+                }
+            }
+            let r = call_old(msg, wp, lp);
+            // por si Windows lo cambió de sitio
+            if let Some((x, y, w, h)) = place().filter(|p| Some(*p) != before) {
+                glass::capture(hwnd, x, y, w, h, &c);
+            }
+            r
+        }
         // marco exterior de todos los menús: sin el gris ni la línea clara de Windows
         WM_NCPAINT => {
             let hdc = GetWindowDC(hwnd);
@@ -1186,11 +1414,31 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             ReleaseDC(hwnd, hdc);
             0
         }
-        WM_ERASEBKGND if cols.is_some() => {
+        // en la ventana de verdad no se borra nada: `paint_popup` lo cambia todo de una vez
+        // (salvo la primera vez, que aún no hay nada: la imagen que ya estaba hecha)
+        WM_ERASEBKGND if c.glass && windows_build() >= 22000 && WindowFromDC(wp as HDC) == hwnd => {
+            if let Some((dc, bmp)) = take_first(hwnd) {
+                let mut cr: RECT = std::mem::zeroed();
+                GetClientRect(hwnd, &mut cr);
+                if dc != 0 {
+                    BitBlt(wp as HDC, 0, 0, cr.right, cr.bottom, dc as HDC, 0, 0, SRCCOPY);
+                    drop_render((dc as HDC, bmp as HBITMAP));
+                } else {
+                    fill_popup(wp as HDC, &cr, &c, 0);
+                }
+            }
+            1
+        }
+        WM_ERASEBKGND if cols.is_some() || c.glass => {
             let mut cr: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut cr);
-            fill(wp as HDC, &cr, c.popup);
+            fill_popup(wp as HDC, &cr, &c, 0);
             1
+        }
+        // en Windows 10 se queda el camino de siempre
+        WM_PAINT if c.glass && windows_build() >= 22000 && paint_popup(hwnd, cols, &c, &print) => {
+            repaint_scroll_arrows(hwnd, &c);
+            0
         }
         WM_PAINT => {
             let r = call_old(msg, wp, lp);
@@ -1209,23 +1457,63 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             r
         }
+        // con el teclado, la lista se desplaza al señalar la opción
+        MN_SELECTITEM if c.glass => {
+            let r = call_old(msg, wp, lp);
+            still_glass(hwnd, &c);
+            r
+        }
+        // la lista larga se puede desplazar aquí dentro: Windows corre lo ya pintado (vidrio incluido) y dibuja sus flechas
+        // negras, todo a la vista. Con el dibujo parado solo se ve el resultado
+        _ if scrolls(msg, wp) && c.glass && windows_build() >= 22000 && has_arrows(hwnd) => {
+            DefWindowProcW(hwnd, WM_SETREDRAW, 0, 0);
+            let r = call_old(msg, wp, lp);
+            // la tecla o el clic han podido cerrarlo
+            if IsWindow(hwnd) != 0 && old_proc(hwnd).is_some() {
+                DefWindowProcW(hwnd, WM_SETREDRAW, 1, 0);
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+                UpdateWindow(hwnd);
+                repaint_scroll_arrows(hwnd, &c);
+            }
+            r
+        }
         // al desplazarse (temporizador mientras el ratón está sobre una flecha) Windows vuelve a dibujar las suyas
         WM_TIMER | WM_MOUSEMOVE | WM_KEYDOWN | WM_MOUSEWHEEL => {
             let r = call_old(msg, wp, lp);
+            still_glass(hwnd, &c);
             repaint_scroll_arrows(hwnd, &c);
+            r
+        }
+        // aparece de golpe: con todo ya puesto, sin esperar a que Windows lo mande dibujar
+        WM_WINDOWPOSCHANGED if c.glass => {
+            let r = call_old(msg, wp, lp);
+            if (*(lp as *const WINDOWPOS)).flags & SWP_SHOWWINDOW != 0 && IsWindowVisible(hwnd) != 0 {
+                let hdc = GetDC(hwnd);
+                show_first(hwnd, hdc, 0, 0);
+                ReleaseDC(hwnd, hdc);
+            }
             r
         }
         WM_PRINT => {
             // la animación de apertura captura la ventana entera con WM_PRINT
-            let r = call_old(msg, wp, lp);
             let hdc = wp as HDC;
             let nc = lp as u32 & PRF_NONCLIENT as u32 != 0;
+            let at = if nc { client_origin(hwnd) } else { (0, 0) };
+            if c.glass && lp as u32 & PRF_CLIENT as u32 != 0 && show_first(hwnd, hdc, at.0, at.1) {
+                if nc {
+                    paint_popup_frame(hwnd, hdc, &c);
+                    paint_scroll_arrows(hwnd, hdc, &c);
+                }
+                return 0;
+            }
+            let r = call_old(msg, wp, lp);
             if nc {
                 paint_popup_frame(hwnd, hdc, &c);
             }
             let (ox, oy) = if nc { client_origin(hwnd) } else { (0, 0) };
             if let Some(m) = cols {
-                paint_popup_gaps(hwnd, hdc, m, ox, oy, &c);
+                let gaps = || paint_popup_gaps(hwnd, hdc, m, ox, oy, &c);
+                if nc { glass::whole(hwnd, gaps) } else { gaps() }
             }
             if nc {
                 paint_scroll_arrows(hwnd, hdc, &c);
@@ -1234,6 +1522,158 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         _ => call_old(msg, wp, lp),
     }
+}
+
+/// Dibuja en memoria lo que hay en `r` del menú (coordenadas del área cliente; la imagen es de toda ella).
+unsafe fn render_popup(hwnd: HWND, cols: Option<HMENU>, c: &Colors, r: &RECT, draw: &dyn Fn(HDC)) -> Option<(HDC, HBITMAP)> {
+    let mut cr: RECT = std::mem::zeroed();
+    GetClientRect(hwnd, &mut cr);
+    let screen = GetDC(hwnd);
+    let mdc = CreateCompatibleDC(screen);
+    let bmp = if mdc.is_null() || cr.right <= 0 || cr.bottom <= 0 { std::ptr::null_mut() } else { glass::dib(screen, cr.right, cr.bottom).map_or(std::ptr::null_mut(), |b| b.0) };
+    ReleaseDC(hwnd, screen);
+    if bmp.is_null() {
+        DeleteDC(mdc);
+        return None;
+    }
+    SelectObject(mdc, bmp as HGDIOBJ);
+    let before = glass::PAINTING.with(|p| p.replace(hwnd as isize));
+    let outer = glass::WHOLE_DC.replace(mdc as isize);
+    IntersectClipRect(mdc, r.left, r.top, r.right, r.bottom);
+    fill_popup(mdc, &cr, c, 0);
+    let saved = SaveDC(mdc);
+    DRAWN.with(|d| d.borrow_mut().clear());
+    draw(mdc);
+    RestoreDC(mdc, saved);
+    if let Some(m) = cols {
+        // antes de que el menú aparezca, Windows no dice dónde está cada opción y los huecos las taparían
+        DRAWN.with(|d| d.borrow().iter().for_each(|q| {
+            ExcludeClipRect(mdc, q.left, q.top, q.right, q.bottom);
+        }));
+        paint_popup_gaps(hwnd, mdc, m, 0, 0, c);
+    }
+    glass::WHOLE_DC.set(outer);
+    glass::PAINTING.with(|p| p.set(before));
+    Some((mdc, bmp))
+}
+
+unsafe fn drop_render((mdc, bmp): (HDC, HBITMAP)) {
+    DeleteDC(mdc);
+    DeleteObject(bmp as HGDIOBJ);
+}
+
+/// Dibuja el menú en memoria y lo pone de una vez. Windows lo hace a la vista: borra, va opción por opción y raya las
+/// separaciones entre columnas en blanco; en los menús largos se veía cómo se iba llenando.
+/// `false` si no se pudo (y no se ha tocado nada).
+unsafe fn paint_popup(hwnd: HWND, cols: Option<HMENU>, c: &Colors, draw: &dyn Fn(HDC)) -> bool {
+    if scrolled(hwnd) {
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+    }
+    let mut r: RECT = std::mem::zeroed();
+    let mut ps: PAINTSTRUCT = std::mem::zeroed();
+    if GetUpdateRect(hwnd, &mut r, 0) == 0 {
+        // Windows insiste sin que haya nada pendiente, y volvía a dibujarlo todo a la vista
+        BeginPaint(hwnd, &mut ps);
+        EndPaint(hwnd, &ps);
+        return true;
+    }
+    let Some(img) = render_popup(hwnd, cols, c, &r, draw) else { return false };
+    forget_first(hwnd);
+    let hdc = BeginPaint(hwnd, &mut ps);
+    BitBlt(hdc, r.left, r.top, r.right - r.left, r.bottom - r.top, img.0, r.left, r.top, SRCCOPY);
+    EndPaint(hwnd, &ps);
+    drop_render(img);
+    true
+}
+
+/// ¿Se ha desplazado la lista desde el último dibujo? Windows mueve lo ya pintado y solo pide las opciones nuevas, pero el
+/// vidrio no se mueve con ellas: hay que rehacerlo todo.
+unsafe fn scrolled(hwnd: HWND) -> bool {
+    let m = SendMessageW(hwnd, MN_GETHMENU_, 0, 0) as HMENU;
+    let Some((top, _)) = in_sight(hwnd, m) else { return false };
+    SCROLL.lock().ok().and_then(|mut g| g.get_or_insert_with(HashMap::new).insert(hwnd as isize, top)).is_some_and(|t| t != top)
+}
+
+/// Primera y última opción a la vista. Las posiciones de `GetMenuItemRect` no cambian al desplazar la lista.
+unsafe fn in_sight(hwnd: HWND, m: HMENU) -> Option<(i32, i32)> {
+    let mut cr: RECT = std::mem::zeroed();
+    GetClientRect(hwnd, &mut cr);
+    let at = |y: i32| {
+        let mut p = POINT { x: cr.right / 2, y };
+        ClientToScreen(hwnd, &mut p);
+        MenuItemFromPoint(std::ptr::null_mut(), m, p)
+    };
+    let (a, b) = (at(2), at(cr.bottom - 3));
+    (!m.is_null() && a >= 0 && b >= 0).then_some((a, b))
+}
+
+/// ¿Es un menú largo abierto?
+fn has_arrows(hwnd: HWND) -> bool {
+    ARROW_WINS.lock().is_ok_and(|g| g.iter().any(|x| x.0 == hwnd as isize))
+}
+
+/// Mensajes con los que la lista se puede desplazar: el clic o el temporizador en sus flechas, la rueda y las teclas de
+/// moverse (página, inicio, fin, arriba y abajo). Los demás temporizadores (abrir un submenú) no se tocan.
+fn scrolls(msg: u32, wp: WPARAM) -> bool {
+    const MN_BUTTONDOWN: u32 = 0x01ED;
+    const WM_SYSTIMER: u32 = 0x0118;
+    match msg {
+        // -3 y -4: flechas de arriba y de abajo
+        MN_BUTTONDOWN | WM_TIMER | WM_SYSTIMER => matches!(wp as u32, 0xFFFF_FFFC | 0xFFFF_FFFD),
+        WM_KEYDOWN => matches!(wp, 0x21..=0x24 | 0x26 | 0x28),
+        _ => msg == WM_MOUSEWHEEL,
+    }
+}
+
+/// Rehace el menú si su lista se acaba de desplazar.
+unsafe fn still_glass(hwnd: HWND, c: &Colors) {
+    if c.glass && scrolled(hwnd) {
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+        UpdateWindow(hwnd);
+    }
+}
+
+static SCROLL: Mutex<Option<HashMap<isize, i32>>> = Mutex::new(None);
+
+/// Primera imagen de un menú que aparece sin animación, hecha antes de que se vea (ventana → DC y mapa de bits).
+/// Sin imagen (0, 0): solo el fondo.
+static FIRST: Mutex<Option<HashMap<isize, (isize, isize)>>> = Mutex::new(None);
+
+unsafe fn take_first(hwnd: HWND) -> Option<(isize, isize)> {
+    FIRST.lock().ok()?.as_mut()?.remove(&(hwnd as isize))
+}
+
+/// Pone la primera imagen en `hdc`, con el área cliente en `(ox, oy)`. `false` si no hay.
+unsafe fn show_first(hwnd: HWND, hdc: HDC, ox: i32, oy: i32) -> bool {
+    let Some((dc, _)) = FIRST.lock().ok().and_then(|g| g.as_ref()?.get(&(hwnd as isize)).copied()).filter(|f| f.0 != 0) else { return false };
+    let mut cr: RECT = std::mem::zeroed();
+    GetClientRect(hwnd, &mut cr);
+    // el recorte con que se dibujó no estorba para leer
+    BitBlt(hdc, ox, oy, cr.right, cr.bottom, dc as HDC, 0, 0, SRCCOPY) != 0
+}
+
+unsafe fn forget_first(hwnd: HWND) {
+    if let Some((dc, bmp)) = take_first(hwnd).filter(|f| f.0 != 0) {
+        drop_render((dc as HDC, bmp as HBITMAP));
+    }
+}
+
+/// Los menús con columnas aparecen de golpe, y los demás también si las animaciones de Windows están apagadas.
+unsafe fn prepare_first(hwnd: HWND, cols: Option<HMENU>, c: &Colors, draw: &dyn Fn(HDC)) {
+    let mut fades: BOOL = 0;
+    SystemParametersInfoW(SPI_GETMENUANIMATION, 0, &mut fades as *mut BOOL as *mut c_void, 0);
+    let mut cr: RECT = std::mem::zeroed();
+    GetClientRect(hwnd, &mut cr);
+    let img = if cols.is_some() || fades == 0 { render_popup(hwnd, cols, c, &cr, draw) } else { None };
+    forget_first(hwnd);
+    if let Ok(mut g) = FIRST.lock() {
+        g.get_or_insert_with(HashMap::new).insert(hwnd as isize, img.map_or((0, 0), |(d, b)| (d as isize, b as isize)));
+    }
+}
+
+/// Borde que Windows 11 pone alrededor de cada menú: con vidrio, ninguno.
+fn popup_edge(c: &Colors) -> u32 {
+    if c.glass { 0xFFFF_FFFE } else { c.border }
 }
 
 /// Subclasifica la ventana de un menú (#32768) si aún no lo está.
@@ -1245,7 +1685,7 @@ unsafe fn hook_popup_window(hwnd: HWND) -> bool {
     }
     if let Some(c) = colors() {
         // Windows 11 dibuja un borde claro alrededor de cada menú: del color de los marcos
-        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &c.border as *const u32 as *const c_void, 4);
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &popup_edge(&c) as *const u32 as *const c_void, 4);
         // fondo de la clase de ventana del menú: es lo que se ve un instante antes del primer dibujo
         static CLASS_BG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
         if CLASS_BG.swap(c.popup, std::sync::atomic::Ordering::Relaxed) != c.popup {
@@ -1266,13 +1706,56 @@ unsafe fn hook_popup_window(hwnd: HWND) -> bool {
 }
 
 const MN_GETHMENU_: u32 = 0x01E1;
+const MN_SELECTITEM: u32 = 0x01E5;
 
 /// Un menú con pincel de fondo propio (AE se lo pone a algunos submenús) no usa el tema de Windows: sale con el
 /// gris oscuro del sistema y los enganches del tema no lo ven. Se le quita, y vuelve a dibujarse con el tema
 /// (que lleva nuestros colores). Los menús con columnas son la excepción: su fondo es nuestro a propósito.
-unsafe fn menu_background(hwnd: HWND, _c: &Colors) {
+unsafe fn menu_background(hwnd: HWND, c: &Colors) {
     let m = SendMessageW(hwnd, MN_GETHMENU_, 0, 0) as HMENU;
     clear_backgrounds(m, 0);
+    if is_ae() {
+        let mut gi: GUITHREADINFO = std::mem::zeroed();
+        gi.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        if GetGUIThreadInfo(GetWindowThreadProcessId(hwnd, std::ptr::null_mut()), &mut gi) != 0 && !gi.hwndMenuOwner.is_null() {
+            own_columns(m, c, gi.hwndMenuOwner, 0);
+        }
+    }
+}
+
+/// Los submenús con columnas (clic derecho en una capa → Effect) pasan a owner-draw en cuanto se abre el menú que los
+/// contiene. AE abre los de clic derecho sin WM_INITMENUPOPUP, y Windows los dibujaba con su aspecto clásico: el texto
+/// en cajas blancas.
+unsafe fn own_columns(m: HMENU, c: &Colors, owner: HWND, depth: u32) {
+    if m.is_null() || depth > 8 || IsMenu(m) == 0 {
+        return;
+    }
+    if has_columns(m) {
+        if !is_od_menu(m) || !all_owner_draw(m) {
+            subclass(owner);
+            own_menu(m, c, owner);
+        }
+    } else if is_od_menu(m) {
+        // Windows ha reutilizado el número de un menú ya destruido
+        if let Some(g) = OD_MENUS.lock().unwrap().as_mut() {
+            g.remove(&(m as isize));
+        }
+        if let Some(g) = COL_HEIGHT.lock().unwrap().as_mut() {
+            g.remove(&(m as isize));
+        }
+    }
+    for i in 0..GetMenuItemCount(m).max(0) {
+        own_columns(GetSubMenu(m, i), c, owner, depth + 1);
+    }
+}
+
+unsafe fn all_owner_draw(m: HMENU) -> bool {
+    (0..GetMenuItemCount(m).max(0)).all(|i| {
+        let mut mii: MENUITEMINFOW = std::mem::zeroed();
+        mii.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+        mii.fMask = MIIM_FTYPE;
+        GetMenuItemInfoW(m, i as u32, 1, &mut mii) == 0 || mii.fType & MFT_OWNERDRAW != 0
+    })
 }
 
 /// Quita el fondo propio a un menú y a todos sus submenús. Hay que hacerlo antes de que se cree la ventana de
@@ -1304,7 +1787,7 @@ unsafe extern "system" fn on_popup_start(_: HWINEVENTHOOK, _ev: u32, hwnd: HWND,
     }
     // al mostrarse, Windows puede restablecer el borde: se vuelve a fijar
     if let Some(c) = colors() {
-        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &c.border as *const u32 as *const c_void, 4);
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &popup_edge(&c) as *const u32 as *const c_void, 4);
     }
     // si la ventana no se enganchó al crearse, ahora (y se repinta su marco)
     if hook_popup_window(hwnd) {
@@ -1420,6 +1903,7 @@ const MENU_BARBACKGROUND: i32 = 7;
 const MENU_BARITEM: i32 = 8;
 const MENU_POPUPBACKGROUND: i32 = 9;
 const MENU_POPUPBORDERS: i32 = 10;
+const MENU_POPUPCHECK: i32 = 11;
 const MENU_POPUPCHECKBACKGROUND: i32 = 12;
 const MENU_POPUPGUTTER: i32 = 13;
 const MENU_POPUPITEM: i32 = 14;
@@ -1574,6 +2058,11 @@ unsafe extern "system" fn h_open_ex(hwnd: HWND, list: *const u16, flags: u32) ->
     h
 }
 
+/// En la imagen en memoria de un menú largo, lo que queda fuera de la vista: Windows pide todas las opciones.
+unsafe fn hidden(hdc: HDC, r: &RECT) -> bool {
+    glass::WHOLE_DC.get() == hdc as isize && RectVisible(hdc, r) == 0
+}
+
 unsafe extern "system" fn h_bg(th: isize, hdc: HDC, part: i32, state: i32, rc: *const RECT, clip: *const RECT) -> i32 {
     let orig: FnBg = std::mem::transmute(HOOKS.get().unwrap().bg.as_ref().unwrap().trampoline());
     let Some(c) = colors() else { return orig(th, hdc, part, state, rc, clip) };
@@ -1599,14 +2088,28 @@ unsafe extern "system" fn h_bg(th: isize, hdc: HDC, part: i32, state: i32, rc: *
         return res;
     }
     let r = *rc;
+    if hidden(hdc, &r) {
+        return S_OK;
+    }
     log(&format!("bg part {part} state {state}"));
     match part {
-        MENU_POPUPBACKGROUND | MENU_POPUPGUTTER => fill(hdc, &r, c.popup),
+        MENU_POPUPITEM | MENU_POPUPITEM_FOCUSABLE | MENU_POPUPITEMKBFOCUS => {
+            THEME_ITEM.set((r.left, false));
+            THEME_KEY.set(part == MENU_POPUPITEMKBFOCUS);
+        }
+        MENU_POPUPCHECK | MENU_POPUPCHECKBACKGROUND => THEME_ITEM.set((THEME_ITEM.get().0, true)),
+        _ => {}
+    }
+    match part {
+        MENU_POPUPBACKGROUND | MENU_POPUPGUTTER => fill_popup(hdc, &r, &c, 0),
+        MENU_POPUPBORDERS if c.glass => fill_popup(hdc, &r, &c, 0),
         MENU_POPUPBORDERS => {
             fill(hdc, &r, c.border);
             let inner = RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 };
             fill(hdc, &inner, c.popup);
         }
+        // con las flechas del teclado, Windows solo pide este contorno: con vidrio, la misma pastilla que con el ratón
+        MENU_POPUPITEMKBFOCUS if c.glass => fill_hover(hdc, &r, &c, 0, 96),
         MENU_POPUPITEMKBFOCUS => {
             // contorno del foco de teclado: un borde fino del color de hover
             let b = CreateSolidBrush(c.popup_hover);
@@ -1617,22 +2120,23 @@ unsafe extern "system" fn h_bg(th: isize, hdc: HDC, part: i32, state: i32, rc: *
             SetTextColor(hdc, text_color(&c, part, state));
             // 1 normal, 2 hot, 3 disabled, 4 disabled hot
             if state == 2 || state == 4 {
-                fill(hdc, &r, c.popup_hover);
+                fill_hover(hdc, &r, &c, 0, 96);
             } else {
-                fill(hdc, &r, c.popup);
+                fill_popup(hdc, &r, &c, 0);
             }
             if DIAG {
                 log(&format!("  fondo de opción state {state} rect {},{} {}x{}: {}", r.left, r.top, r.right - r.left, r.bottom - r.top, dc_info(hdc, r.left + 2, r.top + 2).1));
             }
         }
         // fondo de la casilla de las opciones marcables (✓ Audio…): en Windows 11 ocupa la fila
-        MENU_POPUPCHECKBACKGROUND => fill(hdc, &r, c.popup),
+        MENU_POPUPCHECKBACKGROUND => fill_popup(hdc, &r, &c, 0),
         MENU_POPUPSEPARATOR => {
-            fill(hdc, &r, c.popup);
+            fill_popup(hdc, &r, &c, 0);
             let mid = (r.top + r.bottom) / 2;
             fill(hdc, &RECT { left: r.left, top: mid, right: r.right, bottom: mid + 1 }, c.border);
         }
         MENU_BARBACKGROUND => fill(hdc, &r, c.bar),
+        MENU_BARITEM if c.glass && (state == 2 || state == 3) => glass::bar_item(hdc, &r, &c, GetDeviceCaps(hdc, LOGPIXELSY as i32).max(96) as f32 / 96.0, None),
         MENU_BARITEM => fill(hdc, &r, if state == 2 || state == 3 { c.bar_hover } else { c.bar }),
         _ => return orig(th, hdc, part, state, rc, clip),
     }
@@ -1641,8 +2145,12 @@ unsafe extern "system" fn h_bg(th: isize, hdc: HDC, part: i32, state: i32, rc: *
 
 fn text_color(c: &Colors, part: i32, state: i32) -> u32 {
     let (disabled, hot) = if part == MENU_BARITEM { (state >= 4, state == 2 || state == 3) } else { (state == 3 || state == 4, state == 2) };
-    if disabled {
+    if disabled && c.glass && part != MENU_BARITEM {
+        glass::disabled(c)
+    } else if disabled {
         c.text_disabled
+    } else if c.glass && part != MENU_BARITEM && (hot || THEME_KEY.get()) {
+        glass::on_accent(c)
     } else if hot {
         c.text_hover
     } else {
@@ -1659,6 +2167,36 @@ unsafe fn call_text_ex(th: isize, hdc: HDC, part: i32, state: i32, s: *const u16
     f(th, hdc, part, state, s, n, flags, rc, opts)
 }
 
+thread_local!(
+    /// opción de menú que se está dibujando con el tema: su lado izquierdo y si lleva ✓
+    static THEME_ITEM: std::cell::Cell<(i32, bool)> = const { std::cell::Cell::new((i32::MAX, false)) };
+    /// esa opción es la señalada con el teclado
+    static THEME_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+);
+
+/// Icono de una opción que dibuja Windows con el tema. AE abre los menús de clic derecho sin avisar a su ventana
+/// (no hay WM_INITMENUPOPUP), así que sus opciones no pasan a owner-draw: el icono va en el hueco que Windows deja a
+/// la izquierda del texto. Las opciones con ✓ se quedan con ella, que ocupa ese mismo sitio.
+unsafe fn theme_icon(hdc: HDC, c: &Colors, part: i32, state: i32, s: *const u16, n: i32, flags: u32, rc: *const RECT) {
+    let (left, checked) = THEME_ITEM.get();
+    if !c.icons || checked || part == MENU_BARITEM || s.is_null() || rc.is_null() || flags & DT_CALCRECT != 0 {
+        return;
+    }
+    let r = *rc;
+    let dpi = GetDeviceCaps(hdc, LOGPIXELSY as i32).max(96);
+    let sc = |v: i32| v * dpi / 96;
+    // el atajo se dibuja aparte, más a la derecha
+    if r.left < left.saturating_add(sc(20)) || r.left > left.saturating_add(sc(60)) {
+        return;
+    }
+    let n = if n >= 0 { n as usize } else { (0..512).take_while(|i| *s.add(*i) != 0).count() };
+    if n == 0 {
+        return;
+    }
+    let at = RECT { left: r.left - sc(25), top: r.top, right: r.left - sc(7), bottom: r.bottom };
+    glass::draw_icon(hdc, &at, icons::icon(std::slice::from_raw_parts(s, n), &[]), text_color(c, part, state), icon_side(dpi));
+}
+
 unsafe extern "system" fn h_text(th: isize, hdc: HDC, part: i32, state: i32, s: *const u16, n: i32, f1: u32, f2: u32, rc: *const RECT) -> i32 {
     let orig: FnText = std::mem::transmute(HOOKS.get().unwrap().text.as_ref().unwrap().trampoline());
     match colors() {
@@ -1668,9 +2206,13 @@ unsafe extern "system" fn h_text(th: isize, hdc: HDC, part: i32, state: i32, s: 
             o.flags = DTT_TEXTCOLOR;
             o.cr_text = text_color(&c, part, state);
             let mut r = *rc;
+            if f1 & DT_CALCRECT == 0 && hidden(hdc, &r) {
+                return S_OK;
+            }
             if DIAG {
                 log(&format!("texto de menú (DrawThemeText) part {part} state {state} color {:#08x}: {}", o.cr_text, dc_info(hdc, r.left + 1, r.top + 1).1));
             }
+            theme_icon(hdc, &c, part, state, s, n, f1, rc);
             call_text_ex(th, hdc, part, state, s, n, f1, &mut r, &o)
         }
         _ => {
@@ -1685,6 +2227,9 @@ unsafe extern "system" fn h_text(th: isize, hdc: HDC, part: i32, state: i32, s: 
 unsafe extern "system" fn h_text_ex(th: isize, hdc: HDC, part: i32, state: i32, s: *const u16, n: i32, flags: u32, rc: *mut RECT, opts: *const Dttopts) -> i32 {
     match colors() {
         Some(c) if is_item_part(part) && menu_call(th, hdc, part) => {
+            if !rc.is_null() && flags & DT_CALCRECT == 0 && hidden(hdc, &*rc) {
+                return S_OK;
+            }
             let mut o: Dttopts = if opts.is_null() {
                 let mut z: Dttopts = std::mem::zeroed();
                 z.size = std::mem::size_of::<Dttopts>() as u32;
@@ -1697,6 +2242,7 @@ unsafe extern "system" fn h_text_ex(th: isize, hdc: HDC, part: i32, state: i32, 
             if DIAG && !rc.is_null() {
                 log(&format!("texto de menú (DrawThemeTextEx) part {part} state {state} opciones {:#x} color {:#08x}: {}", o.flags, o.cr_text, dc_info(hdc, (*rc).left + 1, (*rc).top + 1).1));
             }
+            theme_icon(hdc, &c, part, state, s, n, flags, rc);
             call_text_ex(th, hdc, part, state, s, n, flags, rc, &o)
         }
         _ => {
@@ -1782,6 +2328,13 @@ unsafe fn brush_color(hbr: HBRUSH) -> Option<u32> {
 
 /// Windows 11 en modo oscuro rellena las opciones de algunos menús sin pasar por el tema, con sus propios grises
 /// (#2B2B2B/#2C2C2C de fondo, #3D3D3D–#424242 al pasar el ratón). Dentro de una ventana de menú se cambian por los nuestros.
+/// Relleno de Windows (sin pasar por el tema) que es el fondo de un menú: un gris suyo o el pincel que se le pone a los
+/// menús largos por sus flechas. Con vidrio va el vidrio; si no, saldría un cuadro liso detrás del texto.
+unsafe fn glass_instead(hdc: HDC, rc: &RECT, col: u32) -> bool {
+    let Some(c) = colors().filter(|c| c.glass) else { return false };
+    (if col == c.popup { in_menu(hdc) } else { menu_grey_swap(hdc, col) == Some(c.popup) }) && glass::fill(hdc, rc, 0)
+}
+
 /// Nuestro color en lugar de un gris de menú de Windows, si se dibuja en una ventana de menú.
 unsafe fn menu_grey_swap(hdc: HDC, col: u32) -> Option<u32> {
     let c = colors()?;
@@ -1796,20 +2349,26 @@ unsafe fn menu_grey_swap(hdc: HDC, col: u32) -> Option<u32> {
     } else {
         return None;
     };
+    in_menu(hdc).then_some(t)
+}
+
+unsafe fn in_menu(hdc: HDC) -> bool {
     let w = WindowFromDC(hdc);
-    let in_menu = if w.is_null() {
-        menu_mode()
-    } else {
-        let mut cls = [0u16; 16];
-        let n = GetClassNameW(w, cls.as_mut_ptr(), cls.len() as i32);
-        String::from_utf16_lossy(&cls[..n.max(0) as usize]) == "#32768"
-    };
-    in_menu.then_some(t)
+    if w.is_null() {
+        return menu_mode();
+    }
+    let mut cls = [0u16; 16];
+    let n = GetClassNameW(w, cls.as_mut_ptr(), cls.len() as i32);
+    String::from_utf16_lossy(&cls[..n.max(0) as usize]) == "#32768"
 }
 
 unsafe extern "system" fn h_fill(hdc: HDC, rc: *const RECT, hbr: HBRUSH) -> i32 {
     let orig: FnFill = std::mem::transmute(HOOKS.get().unwrap().fill.as_ref().unwrap().trampoline());
-    if let Some(t) = brush_color(hbr).and_then(|col| menu_grey_swap(hdc, col)) {
+    let col = brush_color(hbr);
+    if !rc.is_null() && col.is_some_and(|col| glass_instead(hdc, &*rc, col)) {
+        return 1;
+    }
+    if let Some(t) = col.and_then(|col| menu_grey_swap(hdc, col)) {
         return orig(hdc, rc, popup_brush_any(t));
     }
     orig(hdc, rc, hbr)
@@ -1822,7 +2381,11 @@ unsafe extern "system" fn h_patblt(hdc: HDC, x: i32, y: i32, w: i32, h: i32, rop
     let orig: FnPatBlt = std::mem::transmute(HOOKS.get().unwrap().patblt.as_ref().unwrap().trampoline());
     if rop == PATCOPY {
         let cur = GetCurrentObject(hdc, OBJ_BRUSH as u32) as HBRUSH;
-        if let Some(t) = brush_color(cur).and_then(|col| menu_grey_swap(hdc, col)) {
+        let col = brush_color(cur);
+        if col.is_some_and(|col| glass_instead(hdc, &RECT { left: x, top: y, right: x + w, bottom: y + h }, col)) {
+            return 1;
+        }
+        if let Some(t) = col.and_then(|col| menu_grey_swap(hdc, col)) {
             let old = SelectObject(hdc, popup_brush_any(t) as HGDIOBJ);
             let r = orig(hdc, x, y, w, h, rop);
             SelectObject(hdc, old);
@@ -2001,11 +2564,22 @@ fn load_config() -> Option<(Colors, Option<Colors>)> {
     let mut c: Config = serde_json::from_slice(&b).ok()?;
     // esta versión de AE puede llevar un tema distinto del de las demás
     if let Some(own) = ae_id().and_then(|id| c.versions.remove(id)) {
+        // el vidrio y los iconos son ajustes de AeTint, no del tema
+        let (glass, icons, glass_title, flat_title) = (c.glass, c.icons, c.glass_title, c.flat_title);
         c = own;
+        (c.glass, c.icons, c.glass_title, c.flat_title) = (glass, icons, glass_title, flat_title);
+    }
+    // de momento, solo en After Effects
+    if !is_ae() {
+        (c.glass, c.icons, c.glass_title, c.flat_title) = (false, false, false, false);
     }
     let dark = Colors::from(&c)?;
     let light = c.light.as_deref().and_then(Colors::from).map(|mut l| {
         l.enabled = dark.enabled;
+        l.glass = dark.glass;
+        l.icons = dark.icons;
+        l.glass_title = dark.glass_title;
+        l.flat_title = dark.flat_title;
         l
     });
     Some((dark, light))
@@ -2115,6 +2689,11 @@ fn dll_dir() -> Option<std::path::PathBuf> {
 }
 
 /// Versión real de Windows (RtlGetVersion no miente como GetVersionEx).
+fn windows_build() -> u32 {
+    static BUILD: OnceLock<u32> = OnceLock::new();
+    *BUILD.get_or_init(|| windows_version().split("build ").nth(1).and_then(|s| s.split(' ').next()?.parse().ok()).unwrap_or(0))
+}
+
 fn windows_version() -> String {
     #[repr(C)]
     struct Osv { size: u32, major: u32, minor: u32, build: u32, platform: u32, csd: [u16; 128] }
@@ -2141,6 +2720,10 @@ unsafe fn setup_window(hwnd: HWND, c: Option<&Colors>) {
     if !menu.is_null() {
         subclass(hwnd);
         DrawMenuBar(hwnd);
+        if is_ae() {
+            // la tira tiene que nacer en el hilo de la ventana
+            PostMessageW(hwnd, WM_NULL, titlebar::ASK, 0);
+        }
     }
 }
 
@@ -2164,6 +2747,10 @@ fn worker() {
     unsafe {
         install_hooks();
         log("worker: enganches de tema instalados");
+        // los nombres de las opciones en el idioma de AE, para sus iconos
+        if let Some(l) = support_dir().filter(|_| is_ae()).and_then(|d| icons::load_language(&d)) {
+            log(&format!("idioma de los menús: {l}"));
+        }
         install_popup_hook();
     }
     log(&format!("hooks: {}", HOOKS.get().map(|h| format!("open={} dpi={} ex={} bg={} text={} textex={}", h.open.is_some(), h.open_dpi.is_some(), h.open_ex.is_some(), h.bg.is_some(), h.text.is_some(), h.text_ex.is_some())).unwrap_or_default()));

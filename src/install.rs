@@ -345,6 +345,17 @@ pub struct Config {
     /// Menús Win32 y barra de título (aetint_menu.dll). Activado por defecto.
     #[serde(default = "yes")]
     pub menus: bool,
+    /// menús de After Effects con fondo de vidrio (experimental)
+    #[serde(default)]
+    pub menu_glass: bool,
+    /// un icono en cada opción de los menús de After Effects
+    #[serde(default)]
+    pub menu_icons: bool,
+    /// barra de título propia en After Effects: de vidrio, o plana (`flat_title`). Con las dos apagadas, la de Windows
+    #[serde(default)]
+    pub glass_title: bool,
+    #[serde(default)]
+    pub flat_title: bool,
     /// Vigilante (proceso aparte) que carga los menús en las versiones de AE sin el plugin. Apagado por defecto.
     #[serde(default)]
     pub watcher: bool,
@@ -395,7 +406,7 @@ impl Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { palette: Palette::default(), light: Palette::light_default(), overrides: BTreeMap::new(), selected: Vec::new(), menus: true, watcher: false, lang: default_lang(), sounds: true, splash: None, splash_file: None, splash_frame: false, splash_style: None, splash_duo: false, splash_focus: None, neutral_canvas: false }
+        Config { palette: Palette::default(), light: Palette::light_default(), overrides: BTreeMap::new(), selected: Vec::new(), menus: true, menu_glass: false, menu_icons: false, glass_title: false, flat_title: false, watcher: false, lang: default_lang(), sounds: true, splash: None, splash_file: None, splash_frame: false, splash_style: None, splash_duo: false, splash_focus: None, neutral_canvas: false }
     }
 }
 
